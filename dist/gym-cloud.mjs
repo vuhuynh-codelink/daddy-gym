@@ -30,7 +30,13 @@ export async function loadGymData(client,profileId) {
 }
 
 export async function loadGymWorkoutVolume(client,profileId,date) {
-  const {data,error} = await client.rpc('gym_workout_volume_status',{profile_id:profileId,workout_date:date});
+  const {data,error} = await client.rpc('gym_workout_volume_status_weekly',{profile_id:profileId,workout_date:date});
+  if (error) throw error;
+  return data;
+}
+
+export async function loadGymDailyVolume(client,profileId,date) {
+  const {data,error} = await client.rpc('gym_workout_daily_volume',{profile_id:profileId,workout_date:date});
   if (error) throw error;
   return data;
 }

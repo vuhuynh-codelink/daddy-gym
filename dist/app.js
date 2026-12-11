@@ -1,19 +1,20 @@
 import { DAYS, MUSCLES, GOALS, cal, sumMacros, calculateMacros, foodPortionGrams, foodPortionLimit, foodMealName, dateKey, addDays, monday, weekRows, removeLegacyRir, validData } from './model.mjs?v=custom-meals-1';
 import {
-  connectSupabase, loadGymProfiles, createSharedGymProfile, loadGymData, saveGymData, loadGymFoodCatalog, loadGymWorkoutVolume,
+  connectSupabase, loadGymProfiles, createSharedGymProfile, loadGymData, saveGymData, loadGymFoodCatalog, loadGymWorkoutVolume, loadGymDailyVolume,
   loadGymThumbnails, saveGymThumbnail, thumbnailSlots, thumbnailTypes, thumbnailLimit,
-} from './gym-cloud.mjs?v=overview-volume-1';
+} from './gym-cloud.mjs?v=daily-volume-1';
 import {attachFoodForm} from './food-form.mjs?v=custom-meals-1';
 
 const activeProfileKey = 'daddy-gym-shared-profile';
 const addProfileOption = 'add-profile';
-const today = dateKey();
-const currentWeek = monday(today);
-const overviewDates = DAYS.map((day,index)=>{
+let today = dateKey();
+let currentWeek = monday(today);
+const makeOverviewDates = () => DAYS.map((day,index)=>{
   const date = addDays(currentWeek,index);
   const shortDate = date.slice(5).split('-').reverse().join('/');
   return [date,(date===today?'Hôm nay · ':day+' · ')+shortDate];
 });
+let overviewDates = makeOverviewDates();
 const $ = selector => document.querySelector(selector);
 const view = $('#view');
 const dialog = $('#dialog');
@@ -53,6 +54,7 @@ let cloudClient;
 let foodCatalogRequest;
 let overviewDate = today;
 let overviewVolumeRequest;
+let dailyVolumeRequest;
 let cloudRevision = null;
 let cloudLoading = true;
 let saving = false;
@@ -61,6 +63,49 @@ let thumbnailStatus = '';
 let thumbnailBusy = false;
 
 let selectedDay = null;
+let planWeek = currentWeek;
+const makePlanWeeks = () => [0,1,2].map(offset=>{
+  const start = addDays(currentWeek,-7*offset);
+  return [start,(offset===0?'Tuần này':offset===1?'Tuần trước':'2 tuần trước')+' · '+fullDate(start)+' – '+fullDate(addDays(start,6))];
+});
+let planWeeks = makePlanWeeks();
+const planDate = day => addDays(planWeek,day.weekDay);
+function progressWorkoutSet(dayId,exerciseId,date) {
+  return state.workouts.filter(row=>row.dayId===dayId && row.exerciseId===exerciseId && row.date===date).reduce((best,row)=>
+    !best || row.weight>best.weight || (row.weight===best.weight && row.reps>best.reps) ? row : best,null);
+}
+function exerciseTrackingLog(session,exercise) {
+  const date = planDate(session);
+  const best = progressWorkoutSet(session.id,exercise.id,date);
+  if (best) return 'Progress Log: '+number(best.weight,2)+' kg × '+best.reps+' rep';
+  if (planWeek !== currentWeek) return 'No Tracking Log';
+  const previous = lastWorkoutSet(session.id,exercise.id,addDays(date,-1));
+  return previous ? 'Lasted Log: '+number(previous.weight,2)+' kg × '+previous.reps+' rep' : 'No Tracking Log';
+}
+function syncCalendar() {
+  const nextToday = dateKey();
+  if (nextToday === today || saving || dialog.open || trackingDialog.open) return false;
+  const previousWeek = currentWeek;
+  today = nextToday;
+  currentWeek = monday(today);
+  overviewDates = makeOverviewDates();
+  planWeeks = makePlanWeeks();
+  overviewDate = today;
+  foodDate = today;
+  if (currentWeek !== previousWeek) {
+    planWeek = currentWeek;
+    selectedDay = null;
+  }
+  return true;
+}
+function refreshCalendar() {
+  if (syncCalendar()) render();
+}
+function updatePlanSelection() {
+  const session = focusedDay();
+  $('#plan-working-date').textContent = session ? fullDate(planDate(session)) : '—';
+  $('#plan-exercises').innerHTML = planSessionContent(session);
+}
 const trackingPageSize = 50;
 let trackingLimit = trackingPageSize;
 let foodDate = today;
@@ -131,6 +176,7 @@ function selectProfile(profile) {
     localStorage.setItem(activeProfileKey,profile.id);
   } catch { /* Vẫn dùng được hồ sơ khi trình duyệt chặn lưu lựa chọn. */ }
   selectedDay = null;
+  planWeek = currentWeek;
   foodDate = today;
   void refreshCloud(profile);
   void refreshThumbnails(profile);
@@ -300,7 +346,7 @@ function workoutHeroImage(session) {
 
 const volumeLabels = {
   unlogged:'Chưa log',
-  first:'Lần đầu ghi',
+  first:'Chưa có mốc',
   insufficient:'Thiếu volume',
   sufficient:'Đủ volume',
 };
@@ -331,6 +377,30 @@ async function showOverviewVolume() {
   }
 }
 
+async function showDailyVolume() {
+  const badge = view.querySelector('[data-daily-volume]');
+  if (!badge) return;
+  const key = [activeProfile.id,today,cloudRevision].join('/');
+  if (dailyVolumeRequest?.key !== key) {
+    dailyVolumeRequest = {key,data:loadGymDailyVolume(cloudClient,activeProfile.id,today)};
+  }
+  const request = dailyVolumeRequest;
+  try {
+    const data = await request.data;
+    if (!badge.isConnected) return;
+    badge.dataset.volumeStatus = data.status;
+    badge.textContent = data.status === 'partial'
+      ? 'Tạm · Thiếu '+number(data.missing_volume,2)+' kg'
+      : ({first:'Chưa đủ mốc',no_schedule:'Không có lịch tập'}[data.status] ?? volumeLabels[data.status] ?? 'Chưa tải được');
+    const card = badge.closest('.stat');
+    card.querySelector('[data-daily-volume-value]').textContent = number(data.volume,2);
+    badge.title = ['first','no_schedule'].includes(data.status) ? '' : 'Mục tiêu '+number(data.target_volume,2)+' kg';
+  } catch {
+    if (dailyVolumeRequest === request) dailyVolumeRequest = null;
+    if (badge.isConnected) badge.textContent = 'Chưa tải được';
+  }
+}
+
 function home() {
   const rows = weekRows(state.workouts,currentWeek);
   const session = todayWork();
@@ -345,7 +415,7 @@ function home() {
       <span class="tag volume-badge" data-exercise-volume="${escape(exercise.id)}">Đang tải…</span>
     </div>`).join('');
   const scheduleControls = `<div class="row">
-    <label class="field">Ngày tập<select id="overview-date">${opts(overviewDates,overviewDate)}</select></label>
+    <select id="overview-date" aria-label="Chọn ngày xem lịch tập">${opts(overviewDates,overviewDate)}</select>
     <a class="text-link" href="#plan">Xem lịch tập</a>
   </div>`;
   return `
@@ -365,9 +435,14 @@ function home() {
       <div class="eyebrow">Lịch tập hôm nay</div>
       <h2>${session?escape(session.name):state.days.length?'Ngày nghỉ':'Chưa có lịch tập'}</h2>
     </div></section>
-    <div class="stats">
+    <div class="stats home-stats">
       ${stat('Buổi đã tập',sessions,'buổi','Tuần này · '+state.days.length+' buổi theo plan','date')}
       ${stat('Working Set',rows.length,'set','Đã ghi trong tuần','layers')}
+      <article class="card stat daily-volume-card">
+        <div class="row"><span class="tile-icon">${icon('layers')}</span><span class="small muted">Total volume hôm nay</span></div>
+        <strong class="num"><span data-daily-volume-value>${number(state.workouts.filter(row=>row.date===today).reduce((total,row)=>total+row.weight*row.reps,0),2)}</span> <span>kg</span></strong>
+        <span class="tag volume-badge daily-volume-status" data-daily-volume>Đang tải…</span>
+      </article>
       ${stat('Năng lượng hôm nay',number(cal(eaten),1),'kcal',state.targets?'Mục tiêu '+number(cal(state.targets),1)+' kcal':'Chưa đặt mục tiêu','flame')}
     </div>
     <div class="grid">
@@ -407,13 +482,18 @@ function openExerciseImage(id) {
   preview.showModal();
 }
 
-const lastWorkoutSet = (dayId,exerciseId) =>
-  state.workouts.findLast(row=>row.dayId===dayId && row.exerciseId===exerciseId);
+const lastWorkoutSet = (dayId,exerciseId,through=today) =>
+  state.workouts.filter(row=>row.dayId===dayId && row.exerciseId===exerciseId && row.date<=through)
+    .reduce((latest,row)=>!latest || row.date>=latest.date ? row : latest,null);
 
 function plan() {
   const days = sortedDays();
   const session = days.find(day=>day.id===selectedDay) || todayWork() || days[0];
-  const controls = days.length ? `<div class="plan-session-control"><select id="plan-session" aria-label="Chọn buổi tập">${opts(days.map(day=>[day.id,DAYS[day.weekDay]+' · '+day.name]),session?.id)}</select></div>` : '';
+  const controls = days.length ? `<div class="plan-controls">
+    <label class="field"><select id="plan-week" aria-label="Chọn tuần tập">${opts(planWeeks,planWeek)}</select></label>
+    <label class="field"><select id="plan-session" aria-label="Chọn buổi tập">${opts(days.map(day=>[day.id,DAYS[day.weekDay]+' · '+day.name]),session?.id)}</select></label>
+    <div class="field plan-date"><strong id="plan-working-date" aria-live="polite">${fullDate(planDate(session))}</strong></div>
+  </div>` : '';
   const actions = primary('new-day','Thêm buổi');
   return page('Lịch tập','Sắp xếp các buổi tập và ghi từng Working Set.',actions)+`
     ${controls}
@@ -425,12 +505,11 @@ function plan() {
 
 function planSessionContent(session) {
   const exercises = session?.exercises.map(e=>{
-    const last = lastWorkoutSet(session.id,e.id);
-    const lastWeight = last ? number(last.weight,2)+' kg' : '—';
+    const tracking = exerciseTrackingLog(session,e);
     return `<div class="work-row">
       <div>
         <h3><button type="button" class="exercise-link" data-action="new-set" data-id="${escape(e.id)}" aria-label="Ghi Working Set ${escape(e.name)}">${escape(e.name)}</button></h3>
-        <small>${e.muscle} · ${e.sets} × ${escape(e.reps)} | Last log: ${lastWeight}</small>
+        <small>${e.muscle} · ${e.sets} × ${escape(e.reps)} | ${tracking}</small>
         ${e.cue?'<p class="small muted">'+escape(e.cue)+'</p>':''}
       </div>
       <div class="row">${iconButton('edit','edit-exercise','Sửa bài tập',e.id)}${sampleTrainingImages.has(sampleName(e.name))?iconButton('image','exercise-image','Xem ảnh '+escape(e.name),e.id):''}</div>
@@ -510,6 +589,7 @@ function route() {
   return Object.hasOwn(pages,pageId)?pageId:'home';
 }
 function render() {
+  syncCalendar();
   const pageId = route();
   if (pageId !== 'plan') trackingDialog.close();
   pageSelect.value = pageId;
@@ -527,7 +607,10 @@ function render() {
     return;
   }
   view.innerHTML = pages[pageId]();
-  if (pageId === 'home') void showOverviewVolume();
+  if (pageId === 'home') {
+    void showOverviewVolume();
+    void showDailyVolume();
+  }
   if (location.hash === '#log') {
     history.replaceState(history.state,'','#plan');
     openTrackingHistory();
@@ -642,15 +725,20 @@ function editSet(id,exerciseId) {
     return;
   }
   const chosen = startDay?.exercises.find(e=>e.id===exerciseId) || startDay?.exercises[0];
-  const recent = chosen && lastWorkoutSet(startDay.id,chosen.id);
-  const sessionFields = old?`<p class="wide muted">${escape(old.dayName)} · ${escape(old.name)}</p>`:
-    select('dayId','Buổi tập',days.map(d=>[d.id,d.name]),startDay.id)+select('exerciseId','Bài tập',startDay.exercises.map(e=>[e.id,e.name]),chosen?.id);
-  const form = showDialog(old?'Sửa set':'Ghi Working Set',sessionFields+dateInput(old?.date??today,today)+
+  const workoutDate = old?.date ?? planDate(startDay);
+  const recent = chosen && lastWorkoutSet(startDay.id,chosen.id,workoutDate);
+  if (!old && (workoutDate>today || workoutDate<addDays(currentWeek,-14))) {
+    toast('Chỉ ghi được ngày đã đến trong tuần này hoặc hai tuần trước.');
+    return;
+  }
+  const sessionFields = `<p class="wide muted">${escape(old?.dayName??startDay.name)} · ${escape(old?.name??chosen.name)}</p>`;
+  const dateFields = old ? `<p class="wide muted">Ngày tập · ${fullDate(old.date)}</p>` : '';
+  const form = showDialog(old?'Sửa set':'Ghi Working Set',sessionFields+dateFields+
     numeric('weight','Tạ ngoài (kg)',old?.weight??recent?.weight??'',0,1500,'0.01')+numeric('reps','Rep',old?.reps??recent?.reps??'',1,300), async (values,submitter)=>{
-    const selected = days.find(d=>d.id===values.get('dayId'));
-    const exercise = selected?.exercises.find(e=>e.id===values.get('exerciseId'));
+    const selected = startDay;
+    const exercise = chosen;
     if (!old && !exercise) return 'Chọn một bài tập.';
-    const date = values.get('date');
+    const date = workoutDate;
     const entry = {id:old?.id||uid(),date,dayId:old?.dayId??selected.id,dayName:old?.dayName??selected.name,exerciseId:old?.exerciseId??exercise.id,
       name:old?.name??exercise.name,muscle:old?.muscle??exercise.muscle,weight:Number(values.get('weight')),reps:Number(values.get('reps'))};
     if (!await commit({...state,workouts:replaceById(state.workouts,entry,old)})) return false;
@@ -662,18 +750,7 @@ function editSet(id,exerciseId) {
     toast('Đã xóa set.');
     return true;
   }):null});
-  if (old) return;
-  function fillLast() {
-    const row = lastWorkoutSet(form.elements.dayId.value,form.elements.exerciseId.value);
-    form.elements.weight.value = row?.weight ?? '';
-    form.elements.reps.value = row?.reps ?? '';
-  }
-  form.elements.dayId.addEventListener('change',()=>{
-    const day = days.find(d=>d.id===form.elements.dayId.value);
-    form.elements.exerciseId.innerHTML = opts(day.exercises.map(e=>[e.id,e.name]),day.exercises[0].id);
-    fillLast();
-  });
-  form.elements.exerciseId.addEventListener('change',fillLast);
+
 }
 function editTargets() {
   const target = state.targets;
@@ -825,10 +902,14 @@ document.addEventListener('change',async event=>{
     if (profile) selectProfile(profile);
     return;
   }
+  if (input.id==='plan-week' && planWeeks.some(([week])=>week===input.value)) {
+    planWeek = input.value;
+    updatePlanSelection();
+  }
   if (input.id==='plan-session' && state.days.some(day=>day.id===input.value)) {
     selectedDay = input.value;
-    // Keep the native select mounted so mobile browsers can dismiss their picker.
-    $('#plan-exercises').innerHTML = planSessionContent(state.days.find(day=>day.id===selectedDay));
+    // Keep both native selectors mounted while changing session content.
+    updatePlanSelection();
   }
   if (input.id==='overview-date' && overviewDates.some(([date])=>date===input.value)) {
     overviewDate = input.value;
@@ -848,6 +929,11 @@ document.addEventListener('change',async event=>{
   if (input.id==='import-file') {loadBackup(input.files[0]);input.value='';}
 });
 window.addEventListener('hashchange',()=>{render(); window.scrollTo(0,0);});
+window.addEventListener('focus',refreshCalendar);
+document.addEventListener('visibilitychange',()=>{
+  if (!document.hidden) refreshCalendar();
+});
+setInterval(refreshCalendar,60000);
 pageSelect.innerHTML = opts(Object.entries(labels));
 pageSelect.addEventListener('change', () => {location.hash = pageSelect.value;});
 render();
