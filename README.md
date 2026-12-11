@@ -37,10 +37,8 @@ Nếu đã có bản sao lưu JSON từ phiên bản cũ, vào **Cài đặt →
 
 Bản ZIP dành cho local và repo mới, gồm source và ảnh. Cấu hình hosting của site cũ, lịch sử Git, dữ liệu trình duyệt và thông tin truy cập không nằm trong bản xuất. Khi đưa lên dịch vụ hosting tĩnh, dùng `dist/` làm thư mục publish.
 
-## Chuẩn bị GitHub Pages
+## GitHub Pages
 
-Workflow **Check Daddy Gym** chạy khi đẩy lên `main` hoặc chạy thủ công. Workflow chuẩn bị cấu hình cho `dist/` và kiểm tra JavaScript. Việc bật Pages và triển khai là bước riêng.
+Daddy Gym được xuất bản tại [vuhuynh-codelink.github.io/daddy-gym](https://vuhuynh-codelink.github.io/daddy-gym/). Workflow **Deploy Daddy Gym** tạo cấu hình, kiểm tra JavaScript và triển khai `dist/` khi đẩy lên `main` hoặc chạy thủ công trên GitHub Actions.
 
-Tạo hai **Actions repository variables** là `SUPABASE_URL` và `SUPABASE_PUBLISHABLE_KEY`. Khi clone repo và chạy local, đặt hai biến môi trường cùng tên rồi chạy `node scripts/prepare-pages.mjs` trước khi khởi động server. File cấu hình sinh ra là `dist/gym-config.mjs` và được Git bỏ qua. Khóa publishable được gửi tới trình duyệt khi website hoạt động. Khóa `service_role`, mật khẩu database và token quản trị không dùng trong frontend hay CI.
-
-Khi muốn triển khai, GitHub Free yêu cầu repo public để bật Pages. Trong **Settings → Pages**, chọn **GitHub Actions** làm nguồn. Workflow triển khai sẽ cần đóng gói `dist/` và chạy job Pages với quyền `pages: write` và `id-token: write`. URL mặc định là `https://<owner>.github.io/daddy-gym/`.
+Workflow dùng hai **Actions repository variables** là `SUPABASE_URL` và `SUPABASE_PUBLISHABLE_KEY`. Khi clone repo và chạy local, đặt hai biến môi trường cùng tên rồi chạy `node scripts/prepare-pages.mjs` trước khi khởi động server. Git bỏ qua file cấu hình sinh ra `dist/gym-config.mjs`. Khóa publishable được gửi tới trình duyệt khi website hoạt động. Frontend và CI không dùng khóa `service_role`, mật khẩu database hay token quản trị.
