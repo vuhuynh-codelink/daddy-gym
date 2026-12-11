@@ -1,12 +1,8 @@
 export const DAYS = ['Thứ 2','Thứ 3','Thứ 4','Thứ 5','Thứ 6','Thứ 7','Chủ nhật'];
 export const MUSCLES = ['Ngực','Lưng','Vai','Tay trước','Tay sau','Đùi trước','Đùi sau','Mông','Bắp chân','Bụng','Khác'];
 export const GOALS = ['Recomposition','Tăng cơ','Giảm mỡ','Duy trì'];
-export const MEALS = [
-  {name:'Trước tập / sáng',share:25,suggestion:'Sữa chua, chuối, bánh mì và whey nếu cần.'},
-  {name:'Bữa trưa',share:35,suggestion:'Ức gà hoặc đùi gà, cơm và rau.'},
-  {name:'Bữa phụ',share:10,suggestion:'Sữa chua, trái cây hoặc whey.'},
-  {name:'Bữa tối',share:30,suggestion:'Heo nạc, cá, tôm hoặc mực, thêm cơm và rau.'},
-];
+const legacyMealNames = ['Trước tập / sáng','Bữa trưa','Bữa phụ','Bữa tối'];
+export const foodMealName = entry => entry.meal_name ?? legacyMealNames[entry.meal];
 const exercise = (id,name,muscle,sets,reps,rest,cue) => ({id,name,muscle,sets,reps,rest,cue});
 const day = (id,weekDay,name,note,exercises) => ({id,weekDay,name,note,exercises});
 export const initial = () => ({
@@ -52,12 +48,6 @@ export function calculateMacros(kcal, p, f) {
   const c = (kcal - 4*p - 9*f)/4;
   return c < 0 ? null : {p,c,f};
 }
-export function mealShare(targets, index) {
-  return Object.fromEntries(['p','c','f'].map(key => {
-    const upTo = MEALS.slice(0,index+1).reduce((n,meal) => n+meal.share,0);
-    return [key,(Math.round(targets[key]*upTo*10/100)-Math.round(targets[key]*(upTo-MEALS[index].share)*10/100))/10];
-  }));
-}
 export function dateKey(date = new Date()) {
   return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
 }
@@ -91,6 +81,19 @@ export function removeLegacyRir(data) {
   };
 }
 
+export const foodPortionLimit = 3000;
+export function foodPortionGrams(entry) {
+  if (entry?.grams != null) return entry.grams;
+  const value = entry?.amount?.match(/^\s*(\d+(?:[.,]\d+)?)\s*(?:g|gram)\s*$/i)?.[1];
+  const grams = Number(value?.replace(',','.'));
+  return bounded(grams,0.1,foodPortionLimit) ? grams : null;
+}
+export function foodMacroForGrams(food, grams) {
+  if (!bounded(grams,0.1,foodPortionLimit)) return null;
+  const scale = value => Math.round(value*grams)/100;
+  return {p:scale(food.protein), c:scale(food.carbs), f:scale(food.fat)};
+}
+
 const bounded = (value,min,max) => Number.isFinite(value) && value>=min && value<=max;
 const string = (value,max=140) => typeof value==='string' && value.trim().length>0 && value.length<=max;
 const dateString = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && addDays(value,0)===value;
@@ -107,6 +110,9 @@ export function validData(data) {
       dateString(w.date) && string(w.dayId) && string(w.dayName) && string(w.exerciseId) && string(w.name) &&
       MUSCLES.includes(w.muscle) && bounded(w.weight,0,1500) && Number.isInteger(w.reps) && bounded(w.reps,1,300)) &&
     Array.isArray(data.foods) && data.foods.length<=100000 && data.foods.every(f => validMacros(f) && string(f.id) &&
-      dateString(f.date) && string(f.name) && Number.isInteger(f.meal) && bounded(f.meal,0,MEALS.length-1) &&
-      (f.amount==='' || string(f.amount)) && (f.planned===undefined || typeof f.planned==='boolean'));
+      dateString(f.date) && string(f.name) && Number.isInteger(f.meal) && bounded(f.meal,0,legacyMealNames.length-1) &&
+      (f.meal_name==null || f.meal_name==='' || string(f.meal_name,60)) &&
+      (f.amount==='' || string(f.amount)) && (f.planned===undefined || typeof f.planned==='boolean') &&
+      (f.grams==null || bounded(f.grams,0.1,foodPortionLimit)) &&
+      (f.catalog_id==null || (typeof f.catalog_id==='string' && /^\d{5}$/.test(f.catalog_id) && bounded(f.grams,0.1,foodPortionLimit))));
 }

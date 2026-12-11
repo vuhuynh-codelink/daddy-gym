@@ -31,6 +31,7 @@ jobs:
           node --check dist/app.js
           node --check dist/model.mjs
           node --check dist/gym-cloud.mjs
+          node --check dist/food-form.mjs
           node --check dist/gym-config.mjs
       - uses: actions/upload-pages-artifact@v4
         with:

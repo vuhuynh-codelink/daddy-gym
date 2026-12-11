@@ -293,3 +293,164 @@ $$;
 
 revoke insert, update on public.gym_profiles from authenticated;
 grant insert (user_id, revision, settings), update (revision, settings) on public.gym_profiles to authenticated;
+
+-- Reference foods carry USDA macros in grams per 100 g of edible food.
+create table public.gym_food_catalog (
+  id text primary key check (id ~ '^[0-9]{5}$'),
+  name text not null check (length(btrim(name)) between 1 and 140),
+  aliases text[] not null default '{}',
+  source_description text not null,
+  protein numeric not null check (protein between 0 and 100),
+  carbs numeric not null check (carbs between 0 and 100),
+  fat numeric not null check (fat between 0 and 100)
+);
+alter table public.gym_food_catalog enable row level security;
+revoke all on public.gym_food_catalog from public, anon, authenticated;
+grant select on public.gym_food_catalog to anon, authenticated;
+create policy gym_food_catalog_read on public.gym_food_catalog for select to anon, authenticated using (true);
+
+alter table public.gym_food_entries
+  add column grams numeric check (grams between 0.1 and 3000),
+  add column catalog_id text references public.gym_food_catalog(id),
+  add constraint gym_food_catalog_portion check (catalog_id is null or grams is not null);
+create index gym_food_catalog_reference on public.gym_food_entries (catalog_id) where catalog_id is not null;
+
+-- Null meal names retain the old numeric category for existing logs.
+alter table public.gym_food_entries
+  add column meal_name text check (meal_name = '' or char_length(btrim(meal_name)) between 1 and 60);
+
+create or replace function public.gym_save_data(
+  expected_revision bigint,
+  new_settings jsonb,
+  set_upserts jsonb,
+  deleted_sets text[],
+  food_upserts jsonb,
+  deleted_foods text[],
+  profile_id uuid
+)
+returns bigint
+language plpgsql security invoker
+set search_path = ''
+as $$
+declare
+  account_id uuid := profile_id;
+  next_revision bigint;
+begin
+  if account_id is null then
+    raise insufficient_privilege using message = 'Profile required';
+  end if;
+
+  if expected_revision = 0 then
+    insert into public.gym_profiles (user_id, revision, settings)
+    values (account_id, 1, new_settings)
+    on conflict (user_id) do nothing
+    returning revision into next_revision;
+  else
+    update public.gym_profiles
+    set revision = revision + 1, settings = new_settings
+    where user_id = account_id and revision = expected_revision
+    returning revision into next_revision;
+  end if;
+
+  if next_revision is null then
+    raise sqlstate 'PT409' using message = 'Gym data changed on another device';
+  end if;
+
+  delete from public.gym_workout_sets where user_id = account_id and id = any(deleted_sets);
+  insert into public.gym_workout_sets (user_id, id, date, "dayId", "dayName", "exerciseId", name, muscle, weight, reps)
+  select account_id, w.id, w.date, w."dayId", w."dayName", w."exerciseId", w.name, w.muscle, w.weight, w.reps
+  from jsonb_populate_recordset(null::public.gym_workout_sets, set_upserts) w
+  on conflict (user_id, id) do update set
+    date = excluded.date, "dayId" = excluded."dayId", "dayName" = excluded."dayName", "exerciseId" = excluded."exerciseId",
+    name = excluded.name, muscle = excluded.muscle, weight = excluded.weight, reps = excluded.reps;
+
+  delete from public.gym_food_entries where user_id = account_id and id = any(deleted_foods);
+  insert into public.gym_food_entries (user_id, id, date, name, meal, amount, p, c, f, planned, grams, catalog_id, meal_name)
+  select account_id, f.id, f.date, f.name, f.meal, f.amount, f.p, f.c, f.f, coalesce(f.planned, false), f.grams, f.catalog_id, f.meal_name
+  from jsonb_populate_recordset(null::public.gym_food_entries, food_upserts) f
+  on conflict (user_id, id) do update set
+    date = excluded.date, name = excluded.name, meal = excluded.meal, amount = excluded.amount,
+    p = excluded.p, c = excluded.c, f = excluded.f, planned = excluded.planned, grams = excluded.grams, catalog_id = excluded.catalog_id,
+    meal_name = coalesce(excluded.meal_name, gym_food_entries.meal_name);
+
+  return next_revision;
+end;
+$$;
+
+-- User explicitly approved profile creation by anyone using the shared, no-login app.
+-- Visitors can supply only the display name; the database assigns the ID and empty data.
+alter table public.gym_profiles
+  drop constraint gym_profiles_shared_name_check,
+  add constraint gym_profiles_shared_name_check check (
+    shared_name = btrim(shared_name) and shared_name = normalize(shared_name)
+    and char_length(shared_name) between 1 and 60
+  ),
+  add column created_at timestamptz not null default now(),
+  alter column user_id set default gen_random_uuid(),
+  alter column revision set default 1,
+  alter column settings set default '{"goal":"Recomposition","targets":null,"days":[]}'::jsonb;
+
+create unique index gym_shared_profile_name_ci
+  on public.gym_profiles (lower(shared_name)) where shared_name is not null;
+
+grant insert (shared_name) on public.gym_profiles to anon;
+create policy gym_shared_profile_create on public.gym_profiles for insert to anon
+  with check (
+    shared_name is not null and auth_user_id is null and revision = 1
+    and settings = '{"goal":"Recomposition","targets":null,"days":[]}'::jsonb
+  );
+
+-- Compare the sets for a scheduled exercise against its latest earlier session.
+create index gym_workout_sets_user_exercise_recent
+  on public.gym_workout_sets (user_id, "exerciseId", date desc, created_at desc);
+
+create function public.gym_workout_volume_status(profile_id uuid, workout_date date)
+returns table (exercise_id text, status text, missing_volume numeric)
+language sql stable security invoker
+set search_path = ''
+as $$
+  with selected_day as (
+    select d.value
+    from public.gym_profiles p
+    cross join lateral jsonb_array_elements(p.settings->'days') with ordinality d(value, sequence)
+    where p.user_id = profile_id
+      and d.value->>'weekDay' = (extract(isodow from workout_date)::integer - 1)::text
+    order by d.sequence
+    limit 1
+  )
+  select e.value->>'id',
+    case
+      when current_work.volume is null then 'unlogged'
+      when last_work.volume is null then 'first'
+      when current_work.volume <= last_work.volume then 'insufficient'
+      when current_work.volume < target.volume then 'partial'
+      else 'sufficient'
+    end,
+    case when current_work.volume > last_work.volume and current_work.volume < target.volume
+      then ceil((target.volume - current_work.volume)*100)/100 end
+  from selected_day d
+  cross join lateral jsonb_array_elements(d.value->'exercises') e(value)
+  left join lateral (
+    select sum(w.weight*w.reps) as volume
+    from public.gym_workout_sets w
+    where w.user_id = profile_id and w.date = workout_date
+      and w."dayId" = d.value->>'id' and w."exerciseId" = e.value->>'id'
+  ) current_work on true
+  left join lateral (
+    select w.date, w."dayId"
+    from public.gym_workout_sets w
+    where w.user_id = profile_id and w.date < workout_date and w."exerciseId" = e.value->>'id'
+    order by w.date desc, w.created_at desc, w.id desc
+    limit 1
+  ) last_session on true
+  left join lateral (
+    select sum(w.weight*w.reps) as volume
+    from public.gym_workout_sets w
+    where w.user_id = profile_id and w.date = last_session.date
+      and w."dayId" = last_session."dayId" and w."exerciseId" = e.value->>'id'
+  ) last_work on true
+  cross join lateral (select last_work.volume*1.05 as volume) target
+$$;
+
+revoke execute on function public.gym_workout_volume_status(uuid, date) from public, anon, authenticated;
+grant execute on function public.gym_workout_volume_status(uuid, date) to anon, authenticated;

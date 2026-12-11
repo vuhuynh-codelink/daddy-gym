@@ -23,13 +23,33 @@ Mở thư mục `daddy-gym` làm workspace. Các file chính:
 | `dist/app.js` | Điều hướng, hồ sơ, lịch tập, nhật ký, dinh dưỡng, lưu và khôi phục |
 | `dist/model.mjs` | Dữ liệu mặc định, kiểm tra dữ liệu, tính macro và volume |
 
+## Quản lý ảnh
+
+Thư mục `dist/Image Data` chứa hai nhóm ảnh:
+
+- `Thumbnails/Back`, `Chest`, `Legs` và `Default` chứa ảnh Tổng quan theo nhóm buổi tập.
+- `Logo/` chứa logo Daddy Gym và favicon.
+
+Khi thay ảnh sẵn có, giữ tên file để app tự dùng ảnh mới. Nếu thêm hoặc đổi tên ảnh thumbnail, cập nhật danh sách `heroImages` trong `dist/app.js`. Ảnh riêng theo hồ sơ được quản lý ở **Cài đặt → Ảnh Tổng quan**.
+
 ## Đồng bộ với Supabase
 
-Dự án [Daddy Gym](https://supabase.com/dashboard/project/eeiyiauexcerdzdwcjjc) có hai hồ sơ dùng chung là **Vũ** và **Hiệp**. Chọn hồ sơ ở đầu trang để xem hoặc sửa. Thay đổi về nhật ký tập, dinh dưỡng, lịch tập và mục tiêu được lưu vào Supabase. Ai mở website cũng có thể xem và sửa hai hồ sơ.
+Dự án [Daddy Gym](https://supabase.com/dashboard/project/eeiyiauexcerdzdwcjjc) có hai hồ sơ dùng chung ban đầu là **Vũ** và **Hiệp**. Chọn hồ sơ ở đầu trang để xem hoặc sửa. Dùng **+ Thêm người dùng** ở cuối danh sách để tạo một hồ sơ trống. Thay đổi về nhật ký tập, dinh dưỡng, lịch tập và mục tiêu được lưu vào Supabase. Ai mở website cũng có thể xem, sửa và tạo hồ sơ dùng chung.
 
 ### Ảnh Tổng quan theo hồ sơ
 
 Mở **Cài đặt → Ảnh Tổng quan** để chọn ảnh cho Ngực, Lưng, Chân và Mặc định. Mỗi vị trí dùng một ảnh JPG, PNG hoặc WebP tối đa 5 MB. Các vị trí chưa đặt ảnh dùng ảnh có sẵn. Bấm **Dùng ảnh có sẵn** để bỏ ảnh đã chọn. Supabase Storage lưu ảnh ở thư mục riêng của từng hồ sơ trong bucket `gym-thumbnails`; quyền truy cập hai hồ sơ là công khai.
+
+
+### Bữa ăn tự đặt tên
+
+Mở **Dinh dưỡng**, chọn ngày và bấm **Thêm món** ngay dưới ô ngày. Bạn có thể đặt tên bữa hoặc để trống. Các món cùng tên bữa trong một ngày được nhóm lại, với bữa tạo gần nhất nằm trên cùng.
+
+### Danh mục macro tham khảo
+
+Form **Thêm món ăn** tìm được tên tiếng Việt có dấu, không dấu và một số tên thường gọi. Khi chọn thực phẩm, form đặt 100 g và tính lại protein, carb, fat theo lượng gram bạn nhập. Bạn vẫn có thể nhập macro cho món ngoài danh mục hoặc chỉnh thủ công theo nhãn của sản phẩm.
+
+Danh mục dùng USDA Standard Reference Legacy, bản tháng 04/2018, với số liệu cho 100 g phần ăn được. Bản seed `supabase/food-catalog.sql` giữ ID gốc, mô tả nguồn và ba chỉ số macro. Khối lượng nên cân theo trạng thái ghi trong tên như sống, luộc hoặc nướng. Macro của món ăn đã ghi được lưu cùng khẩu phần, nên cập nhật danh mục về sau sẽ không thay số đã lưu. [Nguồn USDA](https://catalog.data.gov/dataset/usda-national-nutrient-database-for-standard-reference-legacy-release)
 
 ## Dữ liệu hiện có và Git
 

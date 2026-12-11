@@ -1,20 +1,28 @@
-import { DAYS, MUSCLES, GOALS, MEALS, cal, sumMacros, calculateMacros, mealShare, dateKey, addDays, monday, weekRows, tonnage, removeLegacyRir, validData } from './model.mjs';
+import { DAYS, MUSCLES, GOALS, cal, sumMacros, calculateMacros, foodPortionGrams, foodPortionLimit, foodMealName, dateKey, addDays, monday, weekRows, removeLegacyRir, validData } from './model.mjs?v=custom-meals-1';
 import {
-  connectSupabase, loadGymProfiles, loadGymData, saveGymData,
+  connectSupabase, loadGymProfiles, createSharedGymProfile, loadGymData, saveGymData, loadGymFoodCatalog, loadGymWorkoutVolume,
   loadGymThumbnails, saveGymThumbnail, thumbnailSlots, thumbnailTypes, thumbnailLimit,
-} from './gym-cloud.mjs?v=pages-prep-1';
+} from './gym-cloud.mjs?v=overview-volume-1';
+import {attachFoodForm} from './food-form.mjs?v=custom-meals-1';
 
 const activeProfileKey = 'daddy-gym-shared-profile';
+const addProfileOption = 'add-profile';
 const today = dateKey();
 const currentWeek = monday(today);
+const overviewDates = DAYS.map((day,index)=>{
+  const date = addDays(currentWeek,index);
+  const shortDate = date.slice(5).split('-').reverse().join('/');
+  return [date,(date===today?'Hôm nay · ':day+' · ')+shortDate];
+});
 const $ = selector => document.querySelector(selector);
 const view = $('#view');
 const dialog = $('#dialog');
+const trackingDialog = $('#tracking-dialog');
+const trackingList = $('#tracking-list');
 const pageSelect = $('#page-select');
 const profileSelect = $('#profile-select');
 const number = (value, precision=0) => new Intl.NumberFormat('vi-VN',{maximumFractionDigits:precision}).format(value);
 const macros = (value,precision=1) => number(value,precision)+' g';
-const shortDate = date => date.split('-').reverse().slice(0,2).join('/');
 const fullDate = date => date.split('-').reverse().join('/');
 const uid = () => crypto.randomUUID();
 const escape = value => String(value ?? '').replace(/[&<>"']/g,char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -23,8 +31,6 @@ const opts = (items, selected) => items.map(item => {
   return '<option value="'+escape(value)+'"'+(String(value)===String(selected)?' selected':'')+'>'+escape(label)+'</option>';
 }).join('');
 const icons = {
-  plan:'<path d="M6 7v10m-3-8v6m15-8v10m3-8v6M6 12h12"/>',
-  log:'<path d="M3 20h18M6 16v-4m6 4V8m6 8V4"/>',
   date:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5m10-5v5M3 11h18"/>',
   target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
@@ -35,7 +41,7 @@ const icons = {
   flame:'<path d="M13 3c2 5-2 6-2 9 2-1 3-3 4-5 3 3 4 5 4 8a7 7 0 1 1-14 0c0-4 4-7 8-12z"/>',
 };
 const icon = name => '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[name]+'</svg>';
-const labels = {home:'Tổng quan',plan:'Lịch tập',log:'Nhật ký tập',food:'Dinh dưỡng',settings:'Cài đặt'};
+const labels = {home:'Tổng quan',plan:'Lịch tập',food:'Dinh dưỡng',settings:'Cài đặt'};
 const iconButton = (type,action,title,id='') => '<button type="button" class="ghost icon-only" data-action="'+action+'" data-id="'+escape(id)+'" aria-label="'+title+'" title="'+title+'">'+icon(type)+'</button>';
 const primary = (action,label,id='') => '<button type="button" class="primary" data-action="'+action+'" data-id="'+escape(id)+'">'+icon('plus')+label+'</button>';
 
@@ -43,6 +49,9 @@ let profiles = [];
 let activeProfile = null;
 let state;
 let cloudClient;
+let foodCatalogRequest;
+let overviewDate = today;
+let overviewVolumeRequest;
 let cloudRevision = null;
 let cloudLoading = true;
 let saving = false;
@@ -51,7 +60,8 @@ let thumbnailStatus = '';
 let thumbnailBusy = false;
 
 let selectedDay = null;
-let logWeek = currentWeek;
+const trackingPageSize = 50;
+let trackingLimit = trackingPageSize;
 let foodDate = today;
 let toastTimer;
 function toast(message) {
@@ -112,6 +122,7 @@ async function refreshCloud(profile) {
 function selectProfile(profile) {
   if (activeProfile === profile) return;
   dialog.close();
+  trackingDialog.close();
   activeProfile = profile;
   cloudRevision = null;
   clearThumbnails();
@@ -119,7 +130,6 @@ function selectProfile(profile) {
     localStorage.setItem(activeProfileKey,profile.id);
   } catch { /* Vẫn dùng được hồ sơ khi trình duyệt chặn lưu lựa chọn. */ }
   selectedDay = null;
-  logWeek = currentWeek;
   foodDate = today;
   void refreshCloud(profile);
   void refreshThumbnails(profile);
@@ -234,22 +244,14 @@ async function initializeCloud() {
   }
 }
 
-const todayWork = () => state.days.find(day => day.weekDay===Math.round((Date.parse(today)-Date.parse(currentWeek))/86400000));
+const workoutOnDate = date => state.days.find(day=>day.weekDay===Math.round((Date.parse(date)-Date.parse(currentWeek))/86400000));
+const todayWork = () => workoutOnDate(today);
 const sortedDays = () => [...state.days].sort((a,b) => a.weekDay-b.weekDay);
 const loggedDay = date => state.foods.filter(entry => entry.date===date && !entry.planned);
 const info = (title,body,action='') => '<div class="section-head"><div><h2>'+title+'</h2>'+(body?'<p class="small muted">'+body+'</p>':'')+'</div>'+action+'</div>';
 const page = (title,body,action='') => '<div class="page-head"><div><h1>'+title+'</h1><p>'+body+'</p></div>'+action+'</div>';
 const empty = copy => '<div class="empty">'+copy+'</div>';
 
-function chart(rows, start) {
-  const loads = Array.from({length:7},(_,i) => tonnage(rows.filter(row => row.date===addDays(start,i))));
-  const max = Math.max(3000,Math.ceil(Math.max(...loads)/3000)*3000);
-  return `<div class="chart" role="img" aria-label="Khối lượng theo ngày, ${loads.map((v,i)=>DAYS[i]+' '+number(v,2)+' kg').join(', ')}">
-    <div class="axis" aria-hidden="true">${[max,max*2/3,max/3,0].map(v=>'<span>'+number(v)+'</span>').join('')}</div>
-    <div class="plot" aria-hidden="true">${loads.map((v,i)=>`<div class="column" title="${DAYS[i]} · ${number(v,2)} kg"><div class="bar ${v?'':'zero'}" style="--height:${v/max*100}%"></div></div>`).join('')}</div>
-    <div class="xaxis" aria-hidden="true">${['T2','T3','T4','T5','T6','T7','CN'].map(day=>'<span>'+day+'</span>').join('')}</div>
-  </div>`;
-}
 const macroMeta = [['p','Protein','var(--gold)'],['c','Carb','var(--blue)'],['f','Fat','var(--pink)']];
 function macroCard(eaten, target) {
   return `<div class="row between"><div class="big num">${number(cal(eaten),1)} <small>kcal</small></div><span class="small muted">${target?'Mục tiêu '+number(cal(target),1)+' kcal':'Chưa đặt mục tiêu'}</span></div>
@@ -258,10 +260,14 @@ function macroCard(eaten, target) {
 function stat(name,value,unit,note,type) {
   return `<article class="card stat"><div class="row"><span class="tile-icon">${icon(type)}</span><span class="small muted">${name}</span></div><strong class="num">${value} <span>${unit}</span></strong><small class="description">${note}</small></article>`;
 }
+const heroCacheVersion = uid();
+const imagePath = 'Image%20Data/';
+const thumbnailPath = imagePath+'Thumbnails/';
+const defaultHeroImage = thumbnailPath+'Default/hero.webp';
 const heroImages = {
-  chest:['hero-chest-pec-deck.webp','hero-chest-incline-press.webp'],
-  back:['hero-back-gym.webp','hero-back-seated-row.webp?v=3a573ba0'],
-  legs:['hero-legs-hack-squat.webp'],
+  chest:['Chest/hero-chest-pec-deck.webp','Chest/hero-chest-incline-press.webp'],
+  back:['Back/hero-back-gym.webp','Back/hero-back-seated-row.webp'],
+  legs:['Legs/hero-legs-hack-squat.webp'],
 };
 const heroGroups = new Map([
   ['Ngực','chest'],['Lưng','back'],['Đùi trước','legs'],['Đùi sau','legs'],['Mông','legs'],['Bắp chân','legs'],
@@ -271,7 +277,7 @@ const heroNames = {
 };
 
 function workoutHeroImage(session) {
-  if (!session) return thumbnailUrls.default || 'hero.webp';
+  if (!session) return thumbnailUrls.default || defaultHeroImage;
   const nameMatch = session.name.toLocaleLowerCase('vi').match(/\b(ngực|chest|lưng|back|chân|legs?)\b/u);
   let group = nameMatch ? heroNames[nameMatch[0]] : null;
   if (!group) {
@@ -283,26 +289,68 @@ function workoutHeroImage(session) {
     group = [...totals].sort((a,b) => b[1]-a[1])[0]?.[0];
   }
   const images = heroImages[group];
-  if (!images) return thumbnailUrls.default || 'hero.webp';
+  if (!images) return thumbnailUrls.default || defaultHeroImage;
   if (thumbnailUrls[group]) return thumbnailUrls[group];
   // Mix the calendar day into a repeatable choice across renders and reloads.
   const dayIndex = Date.parse(today)/86400000;
   const fraction = (Math.imul(dayIndex,0x9e3779b1) >>> 0)/2**32;
-  return images[Math.floor(fraction*images.length)];
+  return thumbnailPath+images[Math.floor(fraction*images.length)];
+}
+
+const volumeLabels = {
+  unlogged:'Chưa log',
+  first:'Lần đầu ghi',
+  insufficient:'Thiếu volume',
+  sufficient:'Đủ volume',
+};
+
+async function showOverviewVolume() {
+  const badges = view.querySelectorAll('[data-exercise-volume]');
+  if (!badges.length) return;
+  const key = [activeProfile.id,overviewDate,cloudRevision].join('/');
+  if (overviewVolumeRequest?.key !== key) {
+    overviewVolumeRequest = {key,data:loadGymWorkoutVolume(cloudClient,activeProfile.id,overviewDate)};
+  }
+  const request = overviewVolumeRequest;
+  try {
+    const byExercise = new Map((await request.data).map(entry=>[entry.exercise_id,entry]));
+    for (const badge of badges) {
+      if (!badge.isConnected) continue;
+      const entry = byExercise.get(badge.dataset.exerciseVolume);
+      badge.dataset.volumeStatus = entry?.status ?? '';
+      badge.textContent = entry?.status === 'partial'
+        ? 'Tạm · Thiếu '+number(entry.missing_volume,2)+' kg'
+        : volumeLabels[entry?.status] ?? 'Chưa tải được';
+    }
+  } catch {
+    if (overviewVolumeRequest === request) overviewVolumeRequest = null;
+    for (const badge of badges) {
+      if (badge.isConnected) badge.textContent = 'Chưa tải được';
+    }
+  }
 }
 
 function home() {
   const rows = weekRows(state.workouts,currentWeek);
   const session = todayWork();
-  const heroImage = workoutHeroImage(session);
-  const upcoming = session || sortedDays().find(day=>addDays(currentWeek,day.weekDay)>today) || sortedDays()[0];
+  const image = workoutHeroImage(session);
+  const heroImage = image.startsWith('blob:') ? image : `${image}?v=${heroCacheVersion}`;
+  const overviewSession = workoutOnDate(overviewDate);
   const sessions = new Set(rows.map(row=>row.date+'|'+row.dayId)).size;
   const eaten = sumMacros(loggedDay(today));
-  const exerciseRows = upcoming?.exercises.slice(0,4).map(e=>`<div class="work-row"><div><h3>${escape(e.name)}</h3><small>${e.muscle}</small></div><span class="tag">${e.sets} × ${escape(e.reps)}</span></div>`).join('');
+  const exerciseRows = overviewSession?.exercises.map(exercise=>`
+    <div class="work-row">
+      <div><h3>${escape(exercise.name)}</h3></div>
+      <span class="tag volume-badge" data-exercise-volume="${escape(exercise.id)}">Đang tải…</span>
+    </div>`).join('');
+  const scheduleControls = `<div class="row">
+    <label class="field">Ngày tập<select id="overview-date">${opts(overviewDates,overviewDate)}</select></label>
+    <a class="text-link" href="#plan">Xem lịch tập</a>
+  </div>`;
   return `
     <div class="page-head home-head">
       <div class="home-greeting">
-        <img class="home-logo" src="daddy-gym-logo.webp" alt="Daddy Gym" width="256" height="256">
+        <img class="home-logo" src="${imagePath}Logo/daddy-gym-logo.webp" alt="Daddy Gym" width="256" height="256">
         <div>
           <h1>Chào ${escape(activeProfile.name)}!</h1>
           <p>Theo dõi buổi tập, volume và dinh dưỡng của bạn.</p>
@@ -311,74 +359,104 @@ function home() {
       <span class="tag">${state.goal}</span>
     </div>
     <section class="hero" aria-label="Lịch tập hôm nay">
-      <img class="hero-image" src="${escape(heroImage)}" alt="" fetchpriority="high">
+      <img class="hero-image${image===defaultHeroImage?' hero-image-default':''}" src="${escape(heroImage)}" alt="" fetchpriority="high">
       <div class="hero-inner">
       <div class="eyebrow">Lịch tập hôm nay</div>
-      <h2>${session?escape(session.name):upcoming?'Ngày nghỉ':'Chưa có lịch tập'}</h2>
-      <p>${session?session.exercises.length+' bài tập · '+session.exercises.reduce((n,e)=>n+e.sets,0)+' set theo kế hoạch':upcoming?'Buổi tiếp theo · '+escape(upcoming.name):'Thêm một buổi để bắt đầu lên lịch.'}</p>
-      <button class="primary" data-action="open-day" data-id="${escape((session || upcoming)?.id || '')}">${icon('plan')}${session?'Xem buổi tập':'Xem lịch tập'}</button>
+      <h2>${session?escape(session.name):state.days.length?'Ngày nghỉ':'Chưa có lịch tập'}</h2>
     </div></section>
     <div class="stats">
       ${stat('Buổi đã tập',sessions,'buổi','Tuần này · '+state.days.length+' buổi theo plan','date')}
       ${stat('Set làm việc',rows.length,'set','Đã ghi trong tuần','layers')}
-      ${stat('Tổng volume',number(tonnage(rows),2),'kg','Tạ × reps · tuần này','log')}
       ${stat('Năng lượng hôm nay',number(cal(eaten),1),'kcal',state.targets?'Mục tiêu '+number(cal(state.targets),1)+' kcal':'Chưa đặt mục tiêu','flame')}
     </div>
-    <div class="grid"><div class="stack">
-      <section class="card">${info('Volume trong tuần','Tổng khối lượng mỗi ngày (kg) · '+shortDate(currentWeek)+' – '+shortDate(addDays(currentWeek,6)),'<a class="text-link" href="#log">Xem nhật ký</a>')}${chart(rows,currentWeek)}</section>
-      <section class="card">${info(upcoming?escape(upcoming.name):'Lịch tập','Bài tập theo kế hoạch','<a class="text-link" href="#plan">Xem lịch tập</a>')}${exerciseRows||empty('Buổi tập chưa có bài.')}</section>
-    </div>
+    <div class="grid">
+      <section class="card overview-schedule">${info(overviewSession?escape(overviewSession.name):'Lịch tập','',scheduleControls)}
+        ${exerciseRows||empty(overviewSession?'Buổi tập chưa có bài.':'Ngày này không có buổi tập.')}
+      </section>
       <section class="card macro-card">${info('Macro hôm nay','Protein, carb và fat đã ghi','<a class="text-link" href="#food">Dinh dưỡng</a>')}${macroCard(eaten,state.targets)}${state.targets?'':'<a class="button ghost" href="#food">'+icon('target')+'Đặt mục tiêu macro</a>'}</section>
     </div>`;
 }
+
+const lastWorkoutSet = (dayId,exerciseId) =>
+  state.workouts.findLast(row=>row.dayId===dayId && row.exerciseId===exerciseId);
 
 function plan() {
   const days = sortedDays();
   const session = days.find(day=>day.id===selectedDay) || todayWork() || days[0];
   const controls = days.map(day=>`<button data-action="select-day" data-id="${escape(day.id)}" aria-pressed="${day.id===session?.id}">${DAYS[day.weekDay]} · ${escape(day.name)}</button>`).join('');
-  const exercises = session?.exercises.map(e=>`<div class="work-row"><div><h3>${escape(e.name)}</h3><small>${e.muscle} · ${e.sets} × ${escape(e.reps)} · nghỉ ${escape(e.rest)}</small>${e.cue?'<p class="small muted">'+escape(e.cue)+'</p>':''}</div><div class="row">${iconButton('edit','edit-exercise','Sửa bài tập',e.id)}${iconButton('plus','new-set','Ghi set '+escape(e.name),e.id)}</div></div>`).join('');
-  return page('Lịch tập','Sắp xếp các buổi tập và ghi từng set làm việc.',primary('new-day','Thêm buổi'))+`
-    <div class="chips">${controls}</div>
-    <div class="grid"><section class="card">
-      ${session?info(escape(session.name),DAYS[session.weekDay],iconButton('edit','edit-day','Sửa buổi tập',session.id))+ (session.note?'<p class="muted small">'+escape(session.note)+'</p><br>':'')+(exercises||empty('Thêm bài tập cho buổi này.'))+'<div class="row" style="margin-top:14px">'+primary('new-exercise','Thêm bài')+'</div>':empty('Chưa có buổi tập.')}
-    </section><section class="card">
-      ${info('Điều chỉnh buổi tập','Áp dụng với các bài bạn đã quen.')}
-      <div class="stack-line small muted"><p>Nếu tạ hôm nay nặng hơn thường lệ hoặc khó giữ kỹ thuật, giảm tải hoặc bớt một set.</p><p>Khi chạm đầu trên của khoảng rep ở mọi set trong hai buổi tương đương, vẫn giữ kỹ thuật và hồi phục tốt, có thể thử mức tăng nhỏ nhất.</p><p>Bỏ bài gây đau mới, đau nhói hoặc đau tăng khi tập.</p></div>
-    </section></div>`;
-}
-function journal() {
-  const rows = weekRows(state.workouts,logWeek);
-  const ordered = [...rows].reverse().sort((a,b)=>b.date.localeCompare(a.date));
-  const sessions = new Set(rows.map(row=>row.date+'|'+row.dayId)).size;
-  const records = ordered.length?`<div class="scroll"><table><thead><tr><th>Ngày</th><th>Bài tập</th><th>Kg</th><th>Rep</th><th>Volume</th><th>Thao tác</th></tr></thead><tbody>${ordered.map(row=>`<tr><td>${shortDate(row.date)}</td><td>${escape(row.name)}<br><small>${escape(row.dayName)} · ${row.muscle}</small></td><td>${number(row.weight,2)}</td><td>${row.reps}</td><td>${number(row.weight*row.reps,2)} kg</td><td>${iconButton('edit','edit-set','Sửa set',row.id)}</td></tr>`).join('')}</tbody></table></div>`:empty('Tuần này chưa có set nào được ghi.');
-  return page('Nhật ký tập','Theo dõi số set làm việc và khối lượng tạ qua từng tuần.',primary('new-set','Ghi set'))+`
-    <div class="row between" style="margin-bottom:14px"><div class="row"><button data-action="week-back">Tuần trước</button><button data-action="week-next" ${logWeek>=currentWeek?'disabled':''}>Tuần sau</button></div><strong>${fullDate(logWeek)} – ${fullDate(addDays(logWeek,6))}</strong></div>
-    <div class="stack">
-      <section class="card">${info('Volume theo ngày',number(tonnage(rows),2)+' kg · '+rows.length+' set · '+sessions+' buổi')}${chart(rows,logWeek)}</section>
-      <section class="card">${info('Các set đã ghi','Mỗi dòng là một set làm việc.')}${records}</section>
+  const exercises = session?.exercises.map(e=>{
+    const last = lastWorkoutSet(session.id,e.id);
+    const lastWeight = last ? number(last.weight,2)+' kg' : '—';
+    return `<div class="work-row">
+      <div>
+        <h3>${escape(e.name)}</h3>
+        <small>${e.muscle} · ${e.sets} × ${escape(e.reps)} | Last log: ${lastWeight}</small>
+        ${e.cue?'<p class="small muted">'+escape(e.cue)+'</p>':''}
+      </div>
+      <div class="row">${iconButton('edit','edit-exercise','Sửa bài tập',e.id)}${iconButton('plus','new-set','Ghi set '+escape(e.name),e.id)}</div>
     </div>`;
+  }).join('');
+  const actions = '<div class="row"><button type="button" data-action="open-tracking-history">View tracking log history</button>'+primary('new-day','Thêm buổi')+'</div>';
+  return page('Lịch tập','Sắp xếp các buổi tập và ghi từng set làm việc.',actions)+`
+    <div class="chips">${controls}</div>
+    <section class="card">
+      ${session?info(escape(session.name),DAYS[session.weekDay],iconButton('edit','edit-day','Sửa buổi tập',session.id))+ (session.note?'<p class="muted small">'+escape(session.note)+'</p><br>':'')+(exercises||empty('Thêm bài tập cho buổi này.'))+'<div class="row" style="margin-top:14px">'+primary('new-exercise','Thêm bài')+'</div>':empty('Chưa có buổi tập.')}
+    </section>`;
+}
+
+function openTrackingHistory() {
+  if (trackingDialog.open) return;
+  trackingLimit = trackingPageSize;
+  trackingDialog.showModal();
+  renderTrackingHistory();
+}
+
+function renderTrackingHistory() {
+  if (!trackingDialog.open) return;
+  if (cloudRevision === null) {
+    trackingList.innerHTML = empty(cloudLoading?'Đang tải lịch sử tập…':'Không tải được lịch sử tập.');
+    return;
+  }
+  const ordered = [...state.workouts].reverse().sort((a,b)=>b.date.localeCompare(a.date));
+  if (!ordered.length) {
+    trackingList.innerHTML = empty('Chưa có set nào được ghi.');
+    return;
+  }
+  const rows = ordered.slice(0,trackingLimit).map(row=>`
+    <tr><td>${fullDate(row.date)}</td><td>${escape(row.name)}<br><small>${escape(row.dayName)} · ${row.muscle}</small></td>
+    <td>${number(row.weight,2)}</td><td>${row.reps}</td><td>${number(row.weight*row.reps,2)} kg</td>
+    <td>${iconButton('edit','edit-set','Sửa set',row.id)}</td></tr>`).join('');
+  trackingList.innerHTML = `<div class="scroll"><table><thead><tr><th>Ngày</th><th>Bài tập</th><th>Kg</th><th>Rep</th>
+    <th>Volume</th><th>Thao tác</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${ordered.length>trackingLimit?'<div class="form-actions"><button type="button" data-action="more-tracking-history">Xem thêm</button></div>':''}`;
 }
 
 function food() {
   const rows = state.foods.filter(entry=>entry.date===foodDate);
-  const meals = MEALS.map((meal,i) => {
-    const entries = rows.filter(food=>food.meal===i);
+  const byMeal = new Map();
+  for (const entry of rows) {
+    const name = foodMealName(entry);
+    const key = name.normalize('NFC').toLocaleLowerCase('vi');
+    if (!byMeal.has(key)) byMeal.set(key,{name,entries:[]});
+    byMeal.get(key).entries.push(entry);
+  }
+  const meals = [...byMeal.values()].reverse().map(({name,entries}) => {
     const planned = entries.filter(entry=>entry.planned);
-    const target = state.targets ? mealShare(state.targets,i) : null;
     const plannedMacros = sumMacros(planned);
     const plannedSummary = planned.length ? `<p class="small muted" style="margin:.5rem 0"><b>Đã lên món</b> · ${number(cal(plannedMacros),1)} kcal · P ${macros(plannedMacros.p)} · C ${macros(plannedMacros.c)} · F ${macros(plannedMacros.f)}</p>` : '';
-    return `<section class="card"><div class="row between meal-head"><div><h2>${meal.name}</h2><small>${target?('Khoảng '+number(cal(target),1)+' kcal mục tiêu'):'Gợi ý bữa ăn'}</small></div>${iconButton('plus','new-food','Thêm món vào '+meal.name,String(i))}</div>
-      <p class="small muted">${meal.suggestion}</p>
-      ${target?`<p class="small" style="margin:.5rem 0"><b>Mục tiêu bữa</b> · P ${macros(target.p)} · C ${macros(target.c)} · F ${macros(target.f)}</p>`:''}
+    return `<section class="card"><div class="meal-head"><h2>${escape(name || 'Chưa đặt tên bữa')}</h2></div>
       ${plannedSummary}
-      ${entries.map(item=>`<div class="food-row"><div><h3>${escape(item.name)}</h3><small>${item.planned?'Dự kiến · ':''}${item.amount?escape(item.amount)+' · ':''}${number(cal(item),1)} kcal · P ${macros(item.p)} · C ${macros(item.c)} · F ${macros(item.f)}</small></div><div class="row">${item.planned?'<button type="button" data-action="food-eaten" data-id="'+escape(item.id)+'">Đánh dấu đã ăn</button>':''}${iconButton('edit','edit-food','Sửa món ăn',item.id)}</div></div>`).join('')}
+      ${entries.reverse().map(item=>`<div class="food-row"><div><h3>${escape(item.name)}</h3><small>${item.planned?'Dự kiến · ':''}${item.amount?escape(item.amount)+' · ':''}${number(cal(item),1)} kcal · P ${macros(item.p)} · C ${macros(item.c)} · F ${macros(item.f)}</small></div><div class="row">${item.planned?'<button type="button" data-action="food-eaten" data-id="'+escape(item.id)+'">Đánh dấu đã ăn</button>':''}${iconButton('edit','edit-food','Sửa món ăn',item.id)}</div></div>`).join('')}
     </section>`;
   }).join('');
-  return page('Dinh dưỡng','Lên mục tiêu theo ngày và theo dõi macro thực tế.',primary('new-food','Thêm món'))+`
+  return page('Dinh dưỡng','Lên mục tiêu theo ngày và theo dõi macro thực tế.')+`
     <div class="row between" style="margin-bottom:14px"><label class="row small">Ngày <input class="date-control" id="food-date" type="date" value="${foodDate}" required></label><button data-action="targets">${icon('target')}${state.targets?'Sửa mục tiêu macro':'Đặt mục tiêu macro'}</button></div>
-    <div class="grid"><div class="stack">${meals}</div><div class="stack">
+    <div class="grid"><div class="stack">
+      <div class="row">${primary('new-food','Thêm món')}</div>
+      ${meals||empty('Chưa có món ăn cho ngày này.')}
+    </div><div class="stack">
       <section class="card macro-card">${info('Macro trong ngày','Lượng đã ghi và mục tiêu của '+escape(activeProfile.name))}${macroCard(sumMacros(loggedDay(foodDate)),state.targets)}</section>
-      <section class="card">${info('Lập kế hoạch theo nhu cầu','P = protein · C = carb · F = fat')}<p class="small muted">Nhập mục tiêu kcal, protein và fat để tính lượng carb còn lại. Kế hoạch chia mục tiêu ngày thành bốn bữa. Chọn Dự kiến để lên món trước. Khi ăn xong, đánh dấu Đã ăn để cộng vào nhật ký thực tế.</p></section>
+      <section class="card">${info('Lập kế hoạch theo nhu cầu','P = protein · C = carb · F = fat')}<p class="small muted">Nhập mục tiêu kcal, protein và fat để tính lượng carb còn lại. Chọn Dự kiến để lên món trước. Khi ăn xong, đánh dấu Đã ăn để cộng vào nhật ký thực tế.</p></section>
     </div></div>`;
 }
 function settings() {
@@ -390,12 +468,19 @@ function settings() {
       <div class="row"><button data-action="export">Tải bản sao lưu</button><button data-action="import">Khôi phục bản sao lưu</button><input id="import-file" type="file" accept=".json,application/json" hidden></div>
     </section></div>`;
 }
-const pages = {home,plan,log:journal,food,settings};
-const route = () => Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):'home';
+const pages = {home,plan,food,settings};
+function route() {
+  const pageId = location.hash.slice(1);
+  if (pageId === 'log') return 'plan';
+  return Object.hasOwn(pages,pageId)?pageId:'home';
+}
 function render() {
   const pageId = route();
+  if (pageId !== 'plan') trackingDialog.close();
   pageSelect.value = pageId;
-  profileSelect.innerHTML = opts(profiles.map(({id,name})=>[id,name]),activeProfile?.id);
+  const profileOptions = profiles.map(({id,name})=>[id,name]);
+  if (profiles.length) profileOptions.push([addProfileOption,'+ Thêm người dùng']);
+  profileSelect.innerHTML = opts(profileOptions,activeProfile?.id);
   profileSelect.disabled = !profiles.length;
   $('#today').innerHTML = icon('date')+new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',weekday:'long',day:'numeric',month:'numeric',year:'numeric'}).format(new Date());
   if (cloudRevision === null) {
@@ -403,9 +488,17 @@ function render() {
       (cloudLoading ? '<p>Đang tải dữ liệu Supabase…</p>' :
         '<p>Không tải được dữ liệu từ Supabase.</p><div class="form-actions"><button data-action="cloud-reload">Thử lại</button></div>')+
       '</section>';
+    renderTrackingHistory();
     return;
   }
   view.innerHTML = pages[pageId]();
+  if (pageId === 'home') void showOverviewVolume();
+  if (location.hash === '#log') {
+    history.replaceState(history.state,'','#plan');
+    openTrackingHistory();
+  } else {
+    renderTrackingHistory();
+  }
 }
 
 const textInput = (name,label,value='',max=140,required=true) => `<label>${label}<input name="${name}" maxlength="${max}" value="${escape(value)}" ${required?'required':''}></label>`;
@@ -449,6 +542,21 @@ function showDialog(title,body,handler,{remove,extra='',save='Lưu',cancel='Đó
   dialog.showModal();
   return form;
 }
+function addProfile() {
+  showDialog('Thêm người dùng',textInput('name','Tên người dùng','',60),async values=>{
+    const name = values.get('name').normalize('NFC');
+    try {
+      const profile = await createSharedGymProfile(cloudClient,name);
+      profiles.push(profile);
+      selectProfile(profile);
+      toast('Đã thêm '+profile.name+'.');
+      return true;
+    } catch (error) {
+      return error.code==='23505' ? 'Tên này đã có. Hãy nhập tên khác.' : 'Chưa tạo được hồ sơ. Hãy thử lại.';
+    }
+  },{save:'Thêm',cancel:'Hủy'});
+}
+
 function confirmRemove(text,callback) {
   showDialog('Xác nhận xóa','<p class="wide">'+text+'</p>',()=>callback(),{save:'Xóa',cancel:'Hủy'});
 }
@@ -476,10 +584,11 @@ function editExercise(id) {
   const update = exercises => commit({...state,days:state.days.map(item=>item.id===day.id?{...item,exercises}:item)});
   showDialog(old?'Sửa bài tập':'Thêm bài tập',textInput('name','Tên bài',old?.name)+select('muscle','Nhóm cơ chính',MUSCLES,old?.muscle)+
     numeric('sets','Số set',old?.sets??3,1,30)+textInput('reps','Khoảng rep',old?.reps??'8–12',140)+
-    textInput('rest','Nghỉ giữa set',old?.rest??'2 phút',140)+area('cue','Kỹ thuật hoặc bài thay thế',old?.cue),async values=>{
+    area('cue','Kỹ thuật hoặc bài thay thế',old?.cue),async values=>{
     const entry = Object.fromEntries(values);
     entry.id = old?.id||uid();
     entry.sets = Number(entry.sets);
+    entry.rest = old?.rest ?? '—';
     if (!await update(replaceById(day.exercises,entry,old))) return false;
     toast('Đã lưu bài tập.');
     return true;
@@ -498,12 +607,10 @@ function editSet(id,exerciseId) {
     return;
   }
   const chosen = startDay?.exercises.find(e=>e.id===exerciseId) || startDay?.exercises[0];
-  const recent = chosen && [...state.workouts].reverse().find(row=>row.exerciseId===chosen.id && row.dayId===startDay.id);
+  const recent = chosen && lastWorkoutSet(startDay.id,chosen.id);
   const sessionFields = old?`<p class="wide muted">${escape(old.dayName)} · ${escape(old.name)}</p>`:
     select('dayId','Buổi tập',days.map(d=>[d.id,d.name]),startDay.id)+select('exerciseId','Bài tập',startDay.exercises.map(e=>[e.id,e.name]),chosen?.id);
-  const oldWeekDate = addDays(logWeek,6);
-  const defaultDate = route()==='log' && oldWeekDate<today ? oldWeekDate : today;
-  const form = showDialog(old?'Sửa set':'Ghi set làm việc',sessionFields+dateInput(old?.date??defaultDate,today)+
+  const form = showDialog(old?'Sửa set':'Ghi set làm việc',sessionFields+dateInput(old?.date??today,today)+
     numeric('weight','Tạ ngoài (kg)',old?.weight??recent?.weight??'',0,1500,'0.01')+numeric('reps','Rep',old?.reps??recent?.reps??'',1,300), async (values,submitter)=>{
     const selected = days.find(d=>d.id===values.get('dayId'));
     const exercise = selected?.exercises.find(e=>e.id===values.get('exerciseId'));
@@ -512,7 +619,6 @@ function editSet(id,exerciseId) {
     const entry = {id:old?.id||uid(),date,dayId:old?.dayId??selected.id,dayName:old?.dayName??selected.name,exerciseId:old?.exerciseId??exercise.id,
       name:old?.name??exercise.name,muscle:old?.muscle??exercise.muscle,weight:Number(values.get('weight')),reps:Number(values.get('reps'))};
     if (!await commit({...state,workouts:replaceById(state.workouts,entry,old)})) return false;
-    logWeek = monday(date);
     toast('Đã ghi set · '+number(entry.weight*entry.reps,2)+' kg volume.');
     if (submitter?.value==='more') {render();return false;}
     return true;
@@ -523,7 +629,7 @@ function editSet(id,exerciseId) {
   }):null});
   if (old) return;
   function fillLast() {
-    const row = [...state.workouts].reverse().find(item=>item.exerciseId===form.elements.exerciseId.value && item.dayId===form.elements.dayId.value);
+    const row = lastWorkoutSet(form.elements.dayId.value,form.elements.exerciseId.value);
     form.elements.weight.value = row?.weight ?? '';
     form.elements.reps.value = row?.reps ?? '';
   }
@@ -557,20 +663,27 @@ function editTargets() {
   form.addEventListener('input',updateCarbs);
   updateCarbs();
 }
-function editFood(id,meal) {
+function editFood(id) {
   const old = state.foods.find(item=>item.id===id);
-  showDialog(old?'Sửa món ăn':'Thêm món ăn',
-    textInput('name','Tên món',old?.name)+textInput('amount','Khẩu phần (tùy chọn)',old?.amount,140,false)+dateInput(old?.date??foodDate)+
-    select('meal','Bữa',MEALS.map((item,i)=>[i,item.name]),old?.meal??meal??0)+
+  const form = showDialog(old?'Sửa món ăn':'Thêm món ăn',
+    `<div class="food-search"><label>Tên món<input name="name" maxlength="140" value="${escape(old?.name)}" required
+      role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="food-options" autocomplete="off"></label>
+      <ul id="food-options" class="food-options" role="listbox" aria-label="Món tham khảo" hidden></ul></div>`+
+    numeric('grams','Định lượng (gram)',foodPortionGrams(old)??'',0.1,foodPortionLimit,'0.1',false)+dateInput(old?.date??foodDate)+
+    textInput('meal_name','Bữa',old?foodMealName(old):'',60,false)+
     select('planned','Trạng thái',[['0','Đã ăn'],['1','Dự kiến']],old?(old.planned?'1':'0'):(foodDate>today?'1':'0'))+
-    numeric('p','Protein (g)',old?.p??'',0,3000,'0.1')+numeric('c','Carb (g)',old?.c??'',0,3000,'0.1')+
-    numeric('f','Fat (g)',old?.f??'',0,3000,'0.1')+
-    '<p class="wide small muted">Nhập gram macro của toàn bộ khẩu phần. Năng lượng được cộng theo 4 kcal/g protein, 4 kcal/g carb và 9 kcal/g fat.</p>',
+    numeric('p','Protein (g)',old?.p??'',0,3000,'any')+numeric('c','Carb (g)',old?.c??'',0,3000,'any')+
+    numeric('f','Fat (g)',old?.f??'',0,3000,'any')+
+    '<div class="wide stack-line"><p id="food-catalog-status" class="small muted" aria-live="polite"></p>'+
+    '<div><button type="button" id="food-manual" class="ghost" hidden>Nhập macro thủ công</button></div></div>',
     async values=>{
-      const entry = Object.fromEntries(values);
+      const portion = getPortion();
+      if (typeof portion === 'string') return portion;
+      const entry = {...Object.fromEntries(values),...portion};
       entry.id = old?.id||uid();
       entry.planned = entry.planned==='1';
-      for (const field of ['p','c','f','meal']) entry[field]=Number(entry[field]);
+      entry.meal = old?.meal ?? 0;
+      for (const field of ['p','c','f']) entry[field]=Number(entry[field]);
       if (!await commit({...state,foods:replaceById(state.foods,entry,old)})) return false;
       foodDate = entry.date;
       toast('Đã lưu món ăn.');
@@ -580,6 +693,13 @@ function editFood(id,meal) {
       toast('Đã xóa món ăn.');
       return true;
     }):null});
+  const getPortion = attachFoodForm(form,old,()=>{
+    foodCatalogRequest ??= loadGymFoodCatalog(cloudClient).catch(error=>{
+      foodCatalogRequest = null;
+      throw error;
+    });
+    return foodCatalogRequest;
+  });
 }
 function downloadBackup() {
   const file = new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
@@ -607,14 +727,12 @@ async function loadBackup(file) {
   showDialog('Khôi phục dữ liệu',`<p class="wide">Thay dữ liệu của ${escape(profile.name)} bằng bản sao lưu gồm ${data.days.length} buổi trong lịch, ${data.workouts.length} set và ${data.foods.length} món ăn?</p>`,async ()=>{
     if (!await commit(data)) return false;
     selectedDay = null;
-    logWeek = currentWeek;
     foodDate = today;
     toast('Đã khôi phục bản sao lưu.');
     return true;
   },{save:'Khôi phục',cancel:'Hủy'});
 }
 const actions = {
-  'open-day':id=>{selectedDay=id; if(route()==='plan') render(); else location.hash='plan';},
   'select-day':id=>{selectedDay=id;render();view.querySelector('[aria-pressed=true]')?.focus();},
   'new-day':()=>editDay(),
   'edit-day':editDay,
@@ -622,9 +740,14 @@ const actions = {
   'edit-exercise':editExercise,
   'new-set':id=>editSet(null,id),
   'edit-set':id=>editSet(id),
-  'week-back':()=>{logWeek=addDays(logWeek,-7);render();},
-  'week-next':()=>{if(logWeek<currentWeek){logWeek=addDays(logWeek,7);render();}},
-  'new-food':id=>editFood(null,id===''?undefined:Number(id)),
+  'open-tracking-history':openTrackingHistory,
+  'close-tracking-history':()=>trackingDialog.close(),
+  'more-tracking-history':()=>{
+    trackingLimit += trackingPageSize;
+    renderTrackingHistory();
+    (trackingList.querySelector('[data-action=more-tracking-history]') || trackingDialog.querySelector('button')).focus();
+  },
+  'new-food':()=>editFood(),
   'edit-food':editFood,
   'food-eaten':async id=>{
     const foods=state.foods.map(entry=>entry.id===id?{...entry,planned:false}:entry);
@@ -656,9 +779,19 @@ document.addEventListener('change',async event=>{
       input.value = activeProfile.id;
       return;
     }
+    if (input.value === addProfileOption) {
+      input.value = activeProfile?.id ?? '';
+      addProfile();
+      return;
+    }
     const profile = profiles.find(item=>item.id === input.value);
     if (profile) selectProfile(profile);
     return;
+  }
+  if (input.id==='overview-date' && overviewDates.some(([date])=>date===input.value)) {
+    overviewDate = input.value;
+    render();
+    $('#overview-date').focus();
   }
   if (input.id==='food-date' && input.value) {foodDate=input.value;render();$('#food-date').focus();}
   if (input.id==='goal') {

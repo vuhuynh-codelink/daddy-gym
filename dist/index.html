@@ -6,9 +6,9 @@
 <meta name="theme-color" content="#101113">
 <meta name="description" content="Lịch tập, nhật ký volume và kế hoạch macro cá nhân.">
 <title>VU / TRAIN — Nhật ký gym</title>
-<link rel="icon" href="mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=thumbnails-1">
-<script type="module" src="app.js?v=pages-prep-1"></script>
+<link rel="icon" href="Image%20Data/Logo/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v=image-folders-1">
+<script type="module" src="app.js?v=image-folders-1"></script>
 </head>
 <body>
 <a class="skip" href="#main">Đến nội dung</a>
@@ -26,6 +26,13 @@
     <div class="content" id="view"></div>
   </main>
 </div>
+<dialog id="tracking-dialog" class="tracking-dialog" aria-labelledby="tracking-title">
+  <div class="section-head">
+    <h2 id="tracking-title">Tracking log history</h2>
+    <button type="button" data-action="close-tracking-history">Đóng</button>
+  </div>
+  <div id="tracking-list"></div>
+</dialog>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 <div class="toast" id="toast" role="status"></div>
 </body>

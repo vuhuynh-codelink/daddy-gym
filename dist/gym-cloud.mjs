@@ -10,15 +10,35 @@ export async function connectSupabase() {
 
 export async function loadGymProfiles(client) {
   const {data,error} = await client.from('gym_profiles')
-    .select('user_id,shared_name').not('shared_name','is',null).order('shared_name',{ascending:false});
+    .select('user_id,shared_name').not('shared_name','is',null)
+    .order('created_at').order('shared_name',{ascending:false});
   if (error) throw error;
   return data.map(row=>({id:row.user_id,name:row.shared_name}));
+}
+
+export async function createSharedGymProfile(client,name) {
+  const {data,error} = await client.from('gym_profiles')
+    .insert({shared_name:name}).select('user_id,shared_name').single();
+  if (error) throw error;
+  return {id:data.user_id,name:data.shared_name};
 }
 
 export async function loadGymData(client,profileId) {
   const {data, error} = await client.rpc('gym_load_data',{profile_id:profileId});
   if (error) throw error;
   return data;
+}
+
+export async function loadGymWorkoutVolume(client,profileId,date) {
+  const {data,error} = await client.rpc('gym_workout_volume_status',{profile_id:profileId,workout_date:date});
+  if (error) throw error;
+  return data;
+}
+
+export async function loadGymFoodCatalog(client) {
+  const {data,error} = await client.from('gym_food_catalog').select('id,name,aliases,protein,carbs,fat');
+  if (error) throw error;
+  return data.sort((a,b)=>a.name.localeCompare(b.name,'vi'));
 }
 
 function changes(previous, next) {
