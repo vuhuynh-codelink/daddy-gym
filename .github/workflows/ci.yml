@@ -1,0 +1,29 @@
+name: Check Daddy Gym
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare Pages files
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: node scripts/prepare-pages.mjs
+      - name: Check JavaScript
+        run: |
+          node --check dist/app.js
+          node --check dist/model.mjs
+          node --check dist/gym-cloud.mjs
+          node --check dist/gym-config.mjs
