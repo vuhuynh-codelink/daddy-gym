@@ -8,7 +8,7 @@ const day = (id,weekDay,name,note,exercises) => ({id,weekDay,name,note,exercises
 export const initial = () => ({
   version:1, goal:GOALS[0], targets:null, workouts:[], foods:[],
   days:[
-    day('chest-a',0,'Ngực A','Ưu tiên ngực trên. Khởi động và lên tạ qua vài set nhẹ trước set làm việc.',[
+    day('chest-a',0,'Ngực A','Ưu tiên ngực trên. Khởi động và lên tạ qua vài set nhẹ trước Working Set.',[
       exercise('incline-smith','Incline Smith press','Ngực',3,'8–10','2–3 phút','Hạ thanh có kiểm soát. Có thể đổi sang incline machine press.'),
       exercise('decline','Decline press machine','Ngực',2,'8–12','2–3 phút','Điều chỉnh ghế để đường đẩy thoải mái.'),
       exercise('pec-deck','Pec deck','Ngực',2,'12–15','1–2 phút','Khép tay theo vòng cung và kiểm soát pha mở.'),

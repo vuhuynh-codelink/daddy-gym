@@ -33,6 +33,7 @@ const opts = (items, selected) => items.map(item => {
 const icons = {
   date:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5m10-5v5M3 11h18"/>',
   target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m21 15-5-5L5 21"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
   edit:'<path d="m4 16-1 5 5-1L20 8l-4-4zm10-10 4 4"/>',
   trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6"/>',
@@ -366,7 +367,7 @@ function home() {
     </div></section>
     <div class="stats">
       ${stat('Buổi đã tập',sessions,'buổi','Tuần này · '+state.days.length+' buổi theo plan','date')}
-      ${stat('Set làm việc',rows.length,'set','Đã ghi trong tuần','layers')}
+      ${stat('Working Set',rows.length,'set','Đã ghi trong tuần','layers')}
       ${stat('Năng lượng hôm nay',number(cal(eaten),1),'kcal',state.targets?'Mục tiêu '+number(cal(state.targets),1)+' kcal':'Chưa đặt mục tiêu','flame')}
     </div>
     <div class="grid">
@@ -377,31 +378,61 @@ function home() {
     </div>`;
 }
 
+// Match by exercise name so sessions can share the same reference image.
+const sampleTrainingFiles = [
+  'Chest press.png', 'dip.png', 'Incline press machine.png',
+  'Pec deck.png', 'Shoulder fly machine.png', 'Shoulder press machine.png',
+];
+const sampleName = name => name.normalize('NFC').trim().toLocaleLowerCase('vi-VN');
+const sampleTrainingImages = new Map(sampleTrainingFiles.map(file => [
+  sampleName(file.replace(/\.[^.]+$/, '')),
+  'Image%20Data/Sample%20Training/Day%201/'+encodeURIComponent(file),
+]));
+function openExerciseImage(id) {
+  const exercise = focusedDay()?.exercises.find(item=>item.id===id);
+  const src = exercise && sampleTrainingImages.get(sampleName(exercise.name));
+  if (!src) return;
+  const preview = $('#exercise-image-dialog');
+  preview.querySelector('h2').textContent = exercise.name;
+  const image = preview.querySelector('img');
+  const error = preview.querySelector('[role=status]');
+  error.hidden = true;
+  image.hidden = false;
+  image.onerror = () => {
+    image.hidden = true;
+    error.hidden = false;
+  };
+  image.alt = 'Ảnh mẫu '+exercise.name;
+  image.src = src;
+  preview.showModal();
+}
+
 const lastWorkoutSet = (dayId,exerciseId) =>
   state.workouts.findLast(row=>row.dayId===dayId && row.exerciseId===exerciseId);
 
 function plan() {
   const days = sortedDays();
   const session = days.find(day=>day.id===selectedDay) || todayWork() || days[0];
-  const controls = days.map(day=>`<button data-action="select-day" data-id="${escape(day.id)}" aria-pressed="${day.id===session?.id}">${DAYS[day.weekDay]} · ${escape(day.name)}</button>`).join('');
+  const controls = days.length ? `<div class="plan-session-control"><select id="plan-session" aria-label="Chọn buổi tập">${opts(days.map(day=>[day.id,DAYS[day.weekDay]+' · '+day.name]),session?.id)}</select></div>` : '';
   const exercises = session?.exercises.map(e=>{
     const last = lastWorkoutSet(session.id,e.id);
     const lastWeight = last ? number(last.weight,2)+' kg' : '—';
     return `<div class="work-row">
       <div>
-        <h3>${escape(e.name)}</h3>
+        <h3><button type="button" class="exercise-link" data-action="new-set" data-id="${escape(e.id)}" aria-label="Ghi Working Set ${escape(e.name)}">${escape(e.name)}</button></h3>
         <small>${e.muscle} · ${e.sets} × ${escape(e.reps)} | Last log: ${lastWeight}</small>
         ${e.cue?'<p class="small muted">'+escape(e.cue)+'</p>':''}
       </div>
-      <div class="row">${iconButton('edit','edit-exercise','Sửa bài tập',e.id)}${iconButton('plus','new-set','Ghi set '+escape(e.name),e.id)}</div>
+      <div class="row">${iconButton('edit','edit-exercise','Sửa bài tập',e.id)}${sampleTrainingImages.has(sampleName(e.name))?iconButton('image','exercise-image','Xem ảnh '+escape(e.name),e.id):''}</div>
     </div>`;
   }).join('');
-  const actions = '<div class="row"><button type="button" data-action="open-tracking-history">View tracking log history</button>'+primary('new-day','Thêm buổi')+'</div>';
-  return page('Lịch tập','Sắp xếp các buổi tập và ghi từng set làm việc.',actions)+`
-    <div class="chips">${controls}</div>
+  const actions = primary('new-day','Thêm buổi');
+  return page('Lịch tập','Sắp xếp các buổi tập và ghi từng Working Set.',actions)+`
+    ${controls}
     <section class="card">
       ${session?info(escape(session.name),DAYS[session.weekDay],iconButton('edit','edit-day','Sửa buổi tập',session.id))+ (session.note?'<p class="muted small">'+escape(session.note)+'</p><br>':'')+(exercises||empty('Thêm bài tập cho buổi này.'))+'<div class="row" style="margin-top:14px">'+primary('new-exercise','Thêm bài')+'</div>':empty('Chưa có buổi tập.')}
-    </section>`;
+    </section>
+    <div class="plan-history-actions"><button type="button" data-action="open-tracking-history">View tracking log history</button></div>`;
 }
 
 function openTrackingHistory() {
@@ -610,7 +641,7 @@ function editSet(id,exerciseId) {
   const recent = chosen && lastWorkoutSet(startDay.id,chosen.id);
   const sessionFields = old?`<p class="wide muted">${escape(old.dayName)} · ${escape(old.name)}</p>`:
     select('dayId','Buổi tập',days.map(d=>[d.id,d.name]),startDay.id)+select('exerciseId','Bài tập',startDay.exercises.map(e=>[e.id,e.name]),chosen?.id);
-  const form = showDialog(old?'Sửa set':'Ghi set làm việc',sessionFields+dateInput(old?.date??today,today)+
+  const form = showDialog(old?'Sửa set':'Ghi Working Set',sessionFields+dateInput(old?.date??today,today)+
     numeric('weight','Tạ ngoài (kg)',old?.weight??recent?.weight??'',0,1500,'0.01')+numeric('reps','Rep',old?.reps??recent?.reps??'',1,300), async (values,submitter)=>{
     const selected = days.find(d=>d.id===values.get('dayId'));
     const exercise = selected?.exercises.find(e=>e.id===values.get('exerciseId'));
@@ -739,6 +770,8 @@ const actions = {
   'new-exercise':()=>editExercise(),
   'edit-exercise':editExercise,
   'new-set':id=>editSet(null,id),
+  'exercise-image':openExerciseImage,
+  'close-exercise-image':()=>$('#exercise-image-dialog').close(),
   'edit-set':id=>editSet(id),
   'open-tracking-history':openTrackingHistory,
   'close-tracking-history':()=>trackingDialog.close(),
@@ -787,6 +820,11 @@ document.addEventListener('change',async event=>{
     const profile = profiles.find(item=>item.id === input.value);
     if (profile) selectProfile(profile);
     return;
+  }
+  if (input.id==='plan-session' && state.days.some(day=>day.id===input.value)) {
+    selectedDay = input.value;
+    render();
+    $('#plan-session').focus();
   }
   if (input.id==='overview-date' && overviewDates.some(([date])=>date===input.value)) {
     overviewDate = input.value;

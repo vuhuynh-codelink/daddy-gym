@@ -189,3 +189,12 @@
   color: #9fe2b1;
   background: #1d3226;
 }
+
+.exercise-link{display:inline;padding:0;border:0;border-radius:2px;min-height:0;background:transparent;font:inherit;text-align:left;color:inherit;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--muted)}
+.exercise-link:hover{background:transparent;color:var(--gold);text-decoration-color:currentColor}
+.exercise-image-dialog{width:min(900px,calc(100% - 24px))}
+.exercise-sample{display:block;max-width:100%;max-height:72vh;margin:auto;object-fit:contain}
+.exercise-sample[hidden]{display:none}
+
+.plan-session-control{max-width:420px;margin-bottom:15px}
+.plan-history-actions{margin-top:16px}

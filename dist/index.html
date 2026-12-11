@@ -7,8 +7,8 @@
 <meta name="description" content="Lịch tập, nhật ký volume và kế hoạch macro cá nhân.">
 <title>VU / TRAIN — Nhật ký gym</title>
 <link rel="icon" href="Image%20Data/Logo/mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=image-folders-1">
-<script type="module" src="app.js?v=image-folders-1"></script>
+<link rel="stylesheet" href="style.css?v=plan-dropdown-1">
+<script type="module" src="app.js?v=plan-dropdown-1"></script>
 </head>
 <body>
 <a class="skip" href="#main">Đến nội dung</a>
@@ -32,6 +32,14 @@
     <button type="button" data-action="close-tracking-history">Đóng</button>
   </div>
   <div id="tracking-list"></div>
+</dialog>
+<dialog id="exercise-image-dialog" class="exercise-image-dialog" aria-labelledby="exercise-image-title">
+  <div class="section-head">
+    <h2 id="exercise-image-title"></h2>
+    <button type="button" class="ghost" data-action="close-exercise-image">Đóng</button>
+  </div>
+  <img class="exercise-sample" alt="">
+  <p role="status" hidden>Chưa tải được ảnh mẫu. Hãy đóng và mở lại ảnh.</p>
 </dialog>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 <div class="toast" id="toast" role="status"></div>
