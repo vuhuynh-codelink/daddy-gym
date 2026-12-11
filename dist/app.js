@@ -414,6 +414,16 @@ function plan() {
   const days = sortedDays();
   const session = days.find(day=>day.id===selectedDay) || todayWork() || days[0];
   const controls = days.length ? `<div class="plan-session-control"><select id="plan-session" aria-label="Chọn buổi tập">${opts(days.map(day=>[day.id,DAYS[day.weekDay]+' · '+day.name]),session?.id)}</select></div>` : '';
+  const actions = primary('new-day','Thêm buổi');
+  return page('Lịch tập','Sắp xếp các buổi tập và ghi từng Working Set.',actions)+`
+    ${controls}
+    <section id="plan-exercises" class="card">
+      ${planSessionContent(session)}
+    </section>
+    <div class="plan-history-actions"><button type="button" data-action="open-tracking-history">View tracking log history</button></div>`;
+}
+
+function planSessionContent(session) {
   const exercises = session?.exercises.map(e=>{
     const last = lastWorkoutSet(session.id,e.id);
     const lastWeight = last ? number(last.weight,2)+' kg' : '—';
@@ -426,13 +436,7 @@ function plan() {
       <div class="row">${iconButton('edit','edit-exercise','Sửa bài tập',e.id)}${sampleTrainingImages.has(sampleName(e.name))?iconButton('image','exercise-image','Xem ảnh '+escape(e.name),e.id):''}</div>
     </div>`;
   }).join('');
-  const actions = primary('new-day','Thêm buổi');
-  return page('Lịch tập','Sắp xếp các buổi tập và ghi từng Working Set.',actions)+`
-    ${controls}
-    <section class="card">
-      ${session?info(escape(session.name),DAYS[session.weekDay],iconButton('edit','edit-day','Sửa buổi tập',session.id))+ (session.note?'<p class="muted small">'+escape(session.note)+'</p><br>':'')+(exercises||empty('Thêm bài tập cho buổi này.'))+'<div class="row" style="margin-top:14px">'+primary('new-exercise','Thêm bài')+'</div>':empty('Chưa có buổi tập.')}
-    </section>
-    <div class="plan-history-actions"><button type="button" data-action="open-tracking-history">View tracking log history</button></div>`;
+  return `${session?info(escape(session.name),DAYS[session.weekDay],iconButton('edit','edit-day','Sửa buổi tập',session.id))+ (session.note?'<p class="muted small">'+escape(session.note)+'</p><br>':'')+(exercises||empty('Thêm bài tập cho buổi này.'))+'<div class="row" style="margin-top:14px">'+primary('new-exercise','Thêm bài')+'</div>':empty('Chưa có buổi tập.')}`;
 }
 
 function openTrackingHistory() {
@@ -823,8 +827,8 @@ document.addEventListener('change',async event=>{
   }
   if (input.id==='plan-session' && state.days.some(day=>day.id===input.value)) {
     selectedDay = input.value;
-    render();
-    $('#plan-session').focus();
+    // Keep the native select mounted so mobile browsers can dismiss their picker.
+    $('#plan-exercises').innerHTML = planSessionContent(state.days.find(day=>day.id===selectedDay));
   }
   if (input.id==='overview-date' && overviewDates.some(([date])=>date===input.value)) {
     overviewDate = input.value;
