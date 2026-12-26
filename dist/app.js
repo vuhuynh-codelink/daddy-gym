@@ -43,7 +43,8 @@ const icons = {
   flame:'<path d="M13 3c2 5-2 6-2 9 2-1 3-3 4-5 3 3 4 5 4 8a7 7 0 1 1-14 0c0-4 4-7 8-12z"/>',
 };
 const icon = name => '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[name]+'</svg>';
-const labels = {home:'Tổng quan',plan:'Lịch tập',food:'Dinh dưỡng',settings:'Cài đặt'};
+const nutritionEnabled = false;
+const labels = {home:'Tổng quan',plan:'Lịch tập',...(nutritionEnabled ? {food:'Dinh dưỡng'} : {}),settings:'Cài đặt'};
 const iconButton = (type,action,title,id='') => '<button type="button" class="ghost icon-only" data-action="'+action+'" data-id="'+escape(id)+'" aria-label="'+title+'" title="'+title+'">'+icon(type)+'</button>';
 const primary = (action,label,id='') => '<button type="button" class="primary" data-action="'+action+'" data-id="'+escape(id)+'">'+icon('plus')+label+'</button>';
 
@@ -408,7 +409,7 @@ function home() {
   const heroImage = image.startsWith('blob:') ? image : `${image}?v=${heroCacheVersion}`;
   const overviewSession = workoutOnDate(overviewDate);
   const sessions = new Set(rows.map(row=>row.date+'|'+row.dayId)).size;
-  const eaten = sumMacros(loggedDay(today));
+  const eaten = nutritionEnabled ? sumMacros(loggedDay(today)) : null;
   const exerciseRows = overviewSession?.exercises.map(exercise=>`
     <div class="work-row">
       <div><h3>${escape(exercise.name)}</h3></div>
@@ -424,7 +425,7 @@ function home() {
         <img class="home-logo" src="${imagePath}Logo/daddy-gym-logo.webp" alt="Daddy Gym" width="256" height="256">
         <div>
           <h1>Chào ${escape(activeProfile.name)}!</h1>
-          <p>Theo dõi buổi tập, volume và dinh dưỡng của bạn.</p>
+          <p>Theo dõi buổi tập${nutritionEnabled ? ', volume và dinh dưỡng' : ' và volume'} của bạn.</p>
         </div>
       </div>
       <span class="tag">${state.goal}</span>
@@ -435,7 +436,7 @@ function home() {
       <div class="eyebrow">Lịch tập hôm nay</div>
       <h2>${session?escape(session.name):state.days.length?'Ngày nghỉ':'Chưa có lịch tập'}</h2>
     </div></section>
-    <div class="stats home-stats">
+    <div class="stats${nutritionEnabled ? ' home-stats' : ''}">
       ${stat('Buổi đã tập',sessions,'buổi','Tuần này · '+state.days.length+' buổi theo plan','date')}
       ${stat('Working Set',rows.length,'set','Đã ghi trong tuần','layers')}
       <article class="card stat daily-volume-card">
@@ -443,13 +444,13 @@ function home() {
         <strong class="num"><span data-daily-volume-value>${number(state.workouts.filter(row=>row.date===today).reduce((total,row)=>total+row.weight*row.reps,0),2)}</span> <span>kg</span></strong>
         <span class="tag volume-badge daily-volume-status" data-daily-volume>Đang tải…</span>
       </article>
-      ${stat('Năng lượng hôm nay',number(cal(eaten),1),'kcal',state.targets?'Mục tiêu '+number(cal(state.targets),1)+' kcal':'Chưa đặt mục tiêu','flame')}
+      ${nutritionEnabled ? stat('Năng lượng hôm nay',number(cal(eaten),1),'kcal',state.targets?'Mục tiêu '+number(cal(state.targets),1)+' kcal':'Chưa đặt mục tiêu','flame') : ''}
     </div>
-    <div class="grid">
+    <div class="${nutritionEnabled ? "grid" : "stack"}">
       <section class="card overview-schedule">${info(overviewSession?escape(overviewSession.name):'Lịch tập','',scheduleControls)}
         ${exerciseRows||empty(overviewSession?'Buổi tập chưa có bài.':'Ngày này không có buổi tập.')}
       </section>
-      <section class="card macro-card">${info('Macro hôm nay','Protein, carb và fat đã ghi','<a class="text-link" href="#food">Dinh dưỡng</a>')}${macroCard(eaten,state.targets)}${state.targets?'':'<a class="button ghost" href="#food">'+icon('target')+'Đặt mục tiêu macro</a>'}</section>
+      ${nutritionEnabled ? `<section class="card macro-card">${info('Macro hôm nay','Protein, carb và fat đã ghi','<a class="text-link" href="#food">Dinh dưỡng</a>')}${macroCard(eaten,state.targets)}${state.targets?'':'<a class="button ghost" href="#food">'+icon('target')+'Đặt mục tiêu macro</a>'}</section>` : ''}
     </div>`;
 }
 
@@ -577,12 +578,12 @@ function settings() {
   return page('Cài đặt','Quản lý ảnh, mục tiêu và dữ liệu của '+escape(activeProfile.name)+'.')+`
     <div class="grid">${thumbnailSettings()}<section class="card">${info('Mục tiêu tập luyện','Mục tiêu hiển thị trên trang Tổng quan.')}
       <label class="field">Mục tiêu<select id="goal" class="goal-select">${opts(GOALS,state.goal)}</select></label>
-      <div class="row" style="margin-top:14px"><button data-action="targets">${icon('target')}Mục tiêu macro</button></div>
+      ${nutritionEnabled ? `<div class="row" style="margin-top:14px"><button data-action="targets">${icon('target')}Mục tiêu macro</button></div>` : ''}
     </section><section class="card">${info('Sao lưu và khôi phục','Khôi phục bản sao lưu sẽ thay dữ liệu của '+escape(activeProfile.name)+'.')}
       <div class="row"><button data-action="export">Tải bản sao lưu</button><button data-action="import">Khôi phục bản sao lưu</button><input id="import-file" type="file" accept=".json,application/json" hidden></div>
     </section></div>`;
 }
-const pages = {home,plan,food,settings};
+const pages = {home,plan,...(nutritionEnabled ? {food} : {}),settings};
 function route() {
   const pageId = location.hash.slice(1);
   if (pageId === 'log') return 'plan';
