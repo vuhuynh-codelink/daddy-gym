@@ -381,9 +381,9 @@ async function showOverviewVolume() {
 async function showDailyVolume() {
   const badge = view.querySelector('[data-daily-volume]');
   if (!badge) return;
-  const key = [activeProfile.id,today,cloudRevision].join('/');
+  const key = [activeProfile.id,overviewDate,cloudRevision].join('/');
   if (dailyVolumeRequest?.key !== key) {
-    dailyVolumeRequest = {key,data:loadGymDailyVolume(cloudClient,activeProfile.id,today)};
+    dailyVolumeRequest = {key,data:loadGymDailyVolume(cloudClient,activeProfile.id,overviewDate)};
   }
   const request = dailyVolumeRequest;
   try {
@@ -395,7 +395,14 @@ async function showDailyVolume() {
       : ({first:'Chưa đủ mốc',no_schedule:'Không có lịch tập'}[data.status] ?? volumeLabels[data.status] ?? 'Chưa tải được');
     const card = badge.closest('.stat');
     card.querySelector('[data-daily-volume-value]').textContent = number(data.volume,2);
-    badge.title = ['first','no_schedule'].includes(data.status) ? '' : 'Mục tiêu '+number(data.target_volume,2)+' kg';
+    if (!['first','no_schedule'].includes(data.status)) {
+      const compared = data.compared_volume ?? data.volume;
+      card.querySelector('[data-volume-baseline]').textContent = 'Mốc gần nhất · '+number(data.baseline_volume,2)+' kg';
+      card.querySelector('[data-volume-target]').textContent = 'Mục tiêu +5% · '+number(data.target_volume,2)+' kg';
+      if (compared !== data.volume) {
+        card.querySelector('[data-volume-compared]').textContent = 'Có mốc · '+number(compared,2)+' kg';
+      }
+    }
   } catch {
     if (dailyVolumeRequest === request) dailyVolumeRequest = null;
     if (badge.isConnected) badge.textContent = 'Chưa tải được';
@@ -440,8 +447,11 @@ function home() {
       ${stat('Buổi đã tập',sessions,'buổi','Tuần này · '+state.days.length+' buổi theo plan','date')}
       ${stat('Working Set',rows.length,'set','Đã ghi trong tuần','layers')}
       <article class="card stat daily-volume-card">
-        <div class="row"><span class="tile-icon">${icon('layers')}</span><span class="small muted">Total volume hôm nay</span></div>
-        <strong class="num"><span data-daily-volume-value>${number(state.workouts.filter(row=>row.date===today).reduce((total,row)=>total+row.weight*row.reps,0),2)}</span> <span>kg</span></strong>
+        <div class="row"><span class="tile-icon">${icon('layers')}</span><span class="small muted">Tổng volume · ${fullDate(overviewDate).slice(0,5)}</span></div>
+        <strong class="num"><span data-daily-volume-value>${number(state.workouts.filter(row=>row.date===overviewDate).reduce((total,row)=>total+row.weight*row.reps,0),2)}</span> <span>kg</span></strong>
+        <small class="description muted" data-volume-compared></small>
+        <small class="description muted" data-volume-baseline></small>
+        <small class="description muted" data-volume-target></small>
         <span class="tag volume-badge daily-volume-status" data-daily-volume>Đang tải…</span>
       </article>
       ${nutritionEnabled ? stat('Năng lượng hôm nay',number(cal(eaten),1),'kcal',state.targets?'Mục tiêu '+number(cal(state.targets),1)+' kcal':'Chưa đặt mục tiêu','flame') : ''}
@@ -915,7 +925,6 @@ document.addEventListener('change',async event=>{
   if (input.id==='overview-date' && overviewDates.some(([date])=>date===input.value)) {
     overviewDate = input.value;
     render();
-    $('#overview-date').focus();
   }
   if (input.id==='food-date' && input.value) {foodDate=input.value;render();$('#food-date').focus();}
   if (input.id==='goal') {

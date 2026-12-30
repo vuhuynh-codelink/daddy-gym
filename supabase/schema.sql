@@ -508,7 +508,7 @@ revoke execute on function public.gym_workout_volume_status_weekly(uuid, date) f
 grant execute on function public.gym_workout_volume_status_weekly(uuid, date) to anon, authenticated;
 
 -- Sum each scheduled exercise's nearest matching-weekday baseline before applying 5%.
-create function public.gym_workout_daily_volume(profile_id uuid, workout_date date)
+create or replace function public.gym_workout_daily_volume(profile_id uuid, workout_date date)
 returns jsonb
 language sql stable security invoker
 set search_path = ''
@@ -522,7 +522,7 @@ as $$
     order by d.sequence
     limit 1
   ), exercise_baselines as (
-    select last_work.volume
+    select d.value->>'id' as day_id, e.value->>'id' as exercise_id, last_work.volume
     from selected_day d
     cross join lateral jsonb_array_elements(d.value->'exercises') e(value)
     left join lateral (
@@ -539,22 +539,27 @@ as $$
         and w."dayId" = d.value->>'id' and w."exerciseId" = e.value->>'id'
     ) last_work on true
   ), baseline as (
-    select count(*) as exercises, count(*) filter (where volume is null) as missing,
+    select count(*) as exercises, count(volume) as matched,
       coalesce(sum(volume),0) as volume
     from exercise_baselines
   ), current_work as (
-    select coalesce(sum(w.weight*w.reps),0) as volume, count(*) as sets
+    -- Keep the full daily total, but compare only exercises that have a baseline.
+    select coalesce(sum(w.weight*w.reps),0) as total,
+      coalesce(sum(w.weight*w.reps) filter (where b.volume is not null),0) as volume,
+      count(b.volume) as sets
     from public.gym_workout_sets w
+    left join exercise_baselines b on b.day_id = w."dayId" and b.exercise_id = w."exerciseId"
     where w.user_id = profile_id and w.date = workout_date
   )
   select jsonb_build_object(
-    'volume',c.volume,
+    'volume',c.total,
+    'compared_volume',c.volume,
     'baseline_volume',b.volume,
     'target_volume',b.volume*1.05,
     'missing_volume',greatest(ceil((b.volume*1.05-c.volume)*100)/100,0),
     'status',case
       when b.exercises=0 then 'no_schedule'
-      when b.missing>0 then 'first'
+      when b.matched=0 then 'first'
       when c.sets=0 then 'unlogged'
       when c.volume<=b.volume then 'insufficient'
       when c.volume<b.volume*1.05 then 'partial'
